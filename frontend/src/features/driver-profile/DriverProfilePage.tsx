@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, Clock, Activity, Radio, CloudRain } from 'lucide-react'
+import { ArrowLeft, User, Clock, Activity, Radio, CloudRain, Zap } from 'lucide-react'
 import { useDriverPrediction } from '../../hooks/usePredictions'
 import { useClimateSummary } from '../../hooks/useClimate'
 import { useLiveDrivers } from '../../hooks/useLiveDrivers'
@@ -14,6 +14,11 @@ import { formatHour12, formatHour12Short } from '../../lib/formatHour'
 import { buildHourlyConnectionDetailMap } from '../../lib/connectionHistory'
 import { getCaracasDateString, getCaracasHour } from '../../lib/timezone'
 import { classifyRainSensitivity, isCaracasCity } from '../../lib/rainSensitivity'
+import {
+  getEffectiveHourPrediction,
+  isLiveAdjusted,
+  isRainAdjusted,
+} from '../../lib/effectiveProbability'
 import {
   getLiveDriverById,
   ConnectionRealStatusBadge,
@@ -244,19 +249,27 @@ export function DriverProfilePage() {
                 const isFutureHour = isToday && h.hour > currentHour
                 const hourDetail = hourlyDetails.get(h.hour)
                 const rainPop = isCaracasDriver ? rainByHour.get(h.hour) : undefined
+                const liveAdjusted = isToday ? h.probability_live_adjusted : undefined
                 const rainAdjusted = isCaracasDriver ? h.probability_rain_adjusted : undefined
-                const finalProb =
-                  isCaracasDriver && rainAdjusted != null ? rainAdjusted : h.probability_connected
-                const rainAdjustedActive =
-                  isCaracasDriver &&
-                  rainAdjusted != null &&
-                  rainAdjusted !== h.probability_connected
-                const finalTooltip = isCaracasDriver
+                const finalProb = getEffectiveHourPrediction(h)
+                const liveAdjustedActive = isToday && isLiveAdjusted(h)
+                const rainAdjustedActive = isRainAdjusted(h) && !liveAdjustedActive
+                const finalTooltip = isToday && liveAdjustedActive
+                  ? [
+                      `Pipeline: ${(h.probability_connected * 100).toFixed(1)}%`,
+                      rainAdjusted != null
+                        ? `Con lluvia: ${(rainAdjusted * 100).toFixed(1)}%`
+                        : null,
+                      `Conexión real: ${(liveAdjusted! * 100).toFixed(1)}%`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : isCaracasDriver
                   ? [
                       `Sin lluvia: ${(h.probability_connected * 100).toFixed(1)}%`,
                       rainPop != null ? `Lluvia ciudad: ${(rainPop * 100).toFixed(0)}%` : null,
                       rainAdjustedActive
-                        ? `Con ajuste: ${(rainAdjusted * 100).toFixed(1)}%`
+                        ? `Con ajuste: ${(rainAdjusted! * 100).toFixed(1)}%`
                         : null,
                     ]
                       .filter(Boolean)
@@ -284,10 +297,14 @@ export function DriverProfilePage() {
                       <span
                         className={cn(
                           finalProb >= 0.5 ? 'text-primary' : '',
+                          liveAdjustedActive && 'text-emerald-600 dark:text-emerald-400',
                           rainAdjustedActive && 'text-sky-600 dark:text-sky-400',
                         )}
                       >
                         {(finalProb * 100).toFixed(1)}%
+                        {liveAdjustedActive && (
+                          <Zap className="inline w-3 h-3 ml-0.5 opacity-70" aria-hidden />
+                        )}
                         {rainAdjustedActive && (
                           <CloudRain className="inline w-3 h-3 ml-0.5 opacity-70" aria-hidden />
                         )}
@@ -300,7 +317,11 @@ export function DriverProfilePage() {
                         <div
                           className={cn(
                             'h-full rounded-full',
-                            rainAdjustedActive ? 'bg-sky-500' : 'bg-primary',
+                            liveAdjustedActive
+                              ? 'bg-emerald-500'
+                              : rainAdjustedActive
+                                ? 'bg-sky-500'
+                                : 'bg-primary',
                           )}
                           style={{ width: `${finalProb * 100}%` }}
                         />

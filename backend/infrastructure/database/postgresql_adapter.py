@@ -91,6 +91,8 @@ async def get_predictions(
             pc.probability_base,
             pc.probability_connected,
             pc.probability_rain_adjusted,
+            pc.probability_live_adjusted,
+            pc.live_adjusted_at,
             pc.activity_state,
             pc.activity_confidence,
             pc.days_active_14d,
@@ -143,9 +145,13 @@ async def get_fleet_summary(
                 SELECT
                     hour_of_day,
                     context_bucket,
-                    COUNT(DISTINCT provider_id)                                  AS driver_count,
-                    ROUND(AVG(probability_connected)::NUMERIC, 4)                AS avg_probability,
-                    ROUND(SUM(probability_connected)::NUMERIC, 2)                AS expected_connected,
+                    COUNT(DISTINCT provider_id) AS driver_count,
+                    ROUND(AVG(
+                        COALESCE(probability_live_adjusted, probability_rain_adjusted, probability_connected)
+                    )::NUMERIC, 4) AS avg_probability,
+                    ROUND(SUM(
+                        COALESCE(probability_live_adjusted, probability_rain_adjusted, probability_connected)
+                    )::NUMERIC, 2) AS expected_connected,
                     COUNT(*) FILTER (WHERE activity_state = 'active')            AS active_count,
                     COUNT(*) FILTER (WHERE activity_state = 'drifting')          AS drifting_count,
                     COUNT(*) FILTER (WHERE activity_state = 'inactive')          AS inactive_count
@@ -862,6 +868,154 @@ def recompute_rain_adjusted_sync() -> int:
         conn.close()
 
 
+def recompute_live_adjusted_sync() -> int:
+    """Recompute probability_live_adjusted for today's forecast using live tracker data.
+
+    Stacks on top of rain-adjusted probability when available:
+        base = COALESCE(probability_rain_adjusted, probability_connected)
+
+    Only updates rows where forecast_date = today (Caracas). Clears live_adjusted
+    for other dates. Refreshes mv_fleet_summary when done.
+
+    Returns the number of rows updated for today.
+    """
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from domain.services.live_connection_adjustment import (
+        DriverTodayProfile,
+        LiveAdjustmentParams,
+        LiveDriverState,
+        adjust_hour_probability,
+        compute_hours_connected_today,
+    )
+    from infrastructure.config.pipeline_params import DEFAULT_PARAMS
+
+    params_cfg = DEFAULT_PARAMS
+    adj_params = LiveAdjustmentParams(
+        peak_hour_threshold=params_cfg.live_peak_hour_threshold,
+        connected_now_blend=params_cfg.live_connected_now_blend,
+        momentum_weight=params_cfg.live_momentum_weight,
+        fatigue_penalty_max=params_cfg.live_fatigue_penalty_max,
+        partial_shift_decay=params_cfg.live_partial_shift_decay,
+        late_start_penalty=params_cfg.live_late_start_penalty,
+    )
+
+    now_caracas = dt.datetime.now(ZoneInfo(CARACAS_TZ_NAME))
+    today = now_caracas.date()
+    current_hour = now_caracas.hour
+    minute_of_hour = now_caracas.minute
+
+    conn = psycopg2.connect(_sync_dsn())
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("""
+                ALTER TABLE predictions_current
+                ADD COLUMN IF NOT EXISTS probability_live_adjusted REAL
+            """)
+            cur.execute("""
+                ALTER TABLE predictions_current
+                ADD COLUMN IF NOT EXISTS live_adjusted_at TIMESTAMPTZ
+            """)
+
+            cur.execute("""
+                UPDATE predictions_current
+                SET probability_live_adjusted = NULL,
+                    live_adjusted_at = NULL
+                WHERE forecast_date != %s
+            """, (today,))
+
+            cur.execute("""
+                SELECT
+                    provider_id,
+                    hour_of_day,
+                    COALESCE(probability_rain_adjusted, probability_connected) AS base_prob
+                FROM predictions_current
+                WHERE forecast_date = %s
+                ORDER BY provider_id, hour_of_day
+            """, (today,))
+            pred_rows = cur.fetchall()
+
+            if not pred_rows:
+                conn.commit()
+                return 0
+
+            cur.execute("""
+                SELECT provider_id, hour_of_day
+                FROM driver_connections
+                WHERE connection_date = %s
+                  AND connected = TRUE
+            """, (today,))
+            conn_rows = cur.fetchall()
+
+            cur.execute("""
+                SELECT provider_id, is_active
+                FROM driver_location_current
+            """)
+            live_rows = cur.fetchall()
+
+        connected_hours_by_driver: dict[int, set[int]] = {}
+        for row in conn_rows:
+            pid = int(row["provider_id"])
+            connected_hours_by_driver.setdefault(pid, set()).add(int(row["hour_of_day"]))
+
+        live_map: dict[int, bool] = {}
+        for row in live_rows:
+            pid = int(row["provider_id"])
+            live_map[pid] = bool(row.get("is_active") == 1)
+
+        hour_probs_by_driver: dict[int, dict[int, float]] = {}
+        base_by_key: dict[tuple[int, int], float] = {}
+        for row in pred_rows:
+            pid = int(row["provider_id"])
+            hour = int(row["hour_of_day"])
+            base = float(row["base_prob"])
+            hour_probs_by_driver.setdefault(pid, {})[hour] = base
+            base_by_key[(pid, hour)] = base
+
+        updates: list[tuple[float, int, int, dt.date]] = []
+        for pid, hour_probs in hour_probs_by_driver.items():
+            is_connected = live_map.get(pid, False)
+            hours_connected = compute_hours_connected_today(
+                connected_hours_by_driver.get(pid, set()),
+                is_connected_now=is_connected,
+                current_hour=current_hour,
+            )
+            state = LiveDriverState(
+                provider_id=pid,
+                is_connected_now=is_connected,
+                hours_connected_today=hours_connected,
+                current_hour=current_hour,
+                minute_of_hour=minute_of_hour,
+            )
+            profile = DriverTodayProfile(hour_probs=hour_probs)
+            for hour in range(24):
+                base = base_by_key.get((pid, hour), hour_probs.get(hour, 0.0))
+                adjusted = adjust_hour_probability(base, hour, state, profile, adj_params)
+                updates.append((adjusted, pid, today, hour))
+
+        with conn.cursor() as cur:
+            psycopg2.extras.execute_batch(
+                cur,
+                """
+                UPDATE predictions_current
+                SET probability_live_adjusted = %s,
+                    live_adjusted_at = NOW()
+                WHERE provider_id = %s
+                  AND forecast_date = %s
+                  AND hour_of_day = %s
+                """,
+                updates,
+                page_size=2000,
+            )
+            cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_fleet_summary")
+            conn.commit()
+
+        return len(updates)
+    finally:
+        conn.close()
+
+
 async def get_climate_forecast_summary(
     pool: asyncpg.Pool,
     target_date: str,
@@ -929,7 +1083,8 @@ async def get_climate_forecast_dates(pool: asyncpg.Pool) -> list[str]:
         FROM climate_forecast cf
         JOIN dim_climate_hexagons hex ON hex.h3_index = cf.h3_index
         WHERE hex.city = 'caracas'
-          AND cf.observed_at_utc >= NOW()
+          AND (cf.observed_at_utc AT TIME ZONE '{CARACAS_TZ_NAME}') >=
+              date_trunc('hour', NOW() AT TIME ZONE '{CARACAS_TZ_NAME}')
         ORDER BY local_date
     """
     async with pool.acquire() as conn:
@@ -1009,6 +1164,11 @@ def upsert_predictions_sync(run_id: str, rows: list[dict], run_date: dt.date) ->
                 UPDATE predictions_current pc
                 SET probability_rain_adjusted = pc.probability_connected
                 WHERE probability_rain_adjusted IS NULL
+            """)
+            cur.execute("""
+                UPDATE predictions_current
+                SET probability_live_adjusted = NULL,
+                    live_adjusted_at = NULL
             """)
 
             history_records = [{**r, "run_date": run_date.isoformat()} for r in current_records]

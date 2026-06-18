@@ -77,13 +77,17 @@ services:
     # Override CMD to run cron instead of uvicorn
     command: >
       sh -c "
-        last='';
+        last=''; last_live='';
         while true; do
           ts=\$$(date -u +%Y-%m-%dT%H:%M);
           h=\$$(date -u +%H); m=\$$(date -u +%M);
           if { [ \"\$$h\" = \"10\" ] || [ \"\$$h\" = \"16\" ] || [ \"\$$h\" = \"22\" ]; } && [ \"\$$m\" = \"00\" ] && [ \"\$$ts\" != \"\$$last\" ]; then
             cd /app && python -m application.run_pipeline >> /app/data/pipeline.log 2>&1;
             last=\$$ts;
+          fi;
+          if { [ \"\$$m\" = \"00\" ] || [ \"\$$m\" = \"15\" ] || [ \"\$$m\" = \"30\" ] || [ \"\$$m\" = \"45\" ]; } && [ \"\$$ts\" != \"\$$last_live\" ]; then
+            cd /app && python -m application.adjust_predictions_live >> /app/data/live-adjust.log 2>&1;
+            last_live=\$$ts;
           fi;
           sleep 30;
         done

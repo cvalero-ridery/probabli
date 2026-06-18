@@ -3,6 +3,7 @@ export interface HourPrediction {
   probability_base: number
   probability_connected: number
   probability_rain_adjusted?: number | null
+  probability_live_adjusted?: number | null
 }
 
 export interface DriverPrediction {

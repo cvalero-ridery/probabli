@@ -109,7 +109,7 @@ class OpenMeteoClient:
             "longitude": longitude,
             "hourly": HOURLY_VARS,
             "forecast_days": forecast_days,
-            "timezone": "UTC",
+            "timezone": "America/Caracas",
         }
 
         with httpx.Client(timeout=self._timeout) as client:
@@ -123,15 +123,16 @@ class OpenMeteoClient:
         precs = hourly.get("precipitation") or []
         probs = hourly.get("precipitation_probability") or []
 
-        now_utc = dt.datetime.now(tz=dt.timezone.utc)
+        now_caracas = dt.datetime.now(tz=CARACAS_TZ)
+        current_hour_caracas = now_caracas.replace(minute=0, second=0, microsecond=0)
         records: list[dict] = []
         for i, time_str in enumerate(times):
-            # Open-Meteo returns "2026-06-18T14:00" for UTC timezone
-            utc_dt = dt.datetime.fromisoformat(time_str).replace(tzinfo=dt.timezone.utc)
-            if utc_dt < now_utc:
-                continue  # only future hours
+            local_dt = dt.datetime.fromisoformat(time_str).replace(tzinfo=CARACAS_TZ)
+            # Keep the current Caracas hour and all later hours.
+            if local_dt < current_hour_caracas:
+                continue
             records.append({
-                "observed_at_utc": utc_dt,
+                "observed_at_utc": local_dt.astimezone(dt.timezone.utc),
                 "rain": _as_float(rains[i]),
                 "precipitation": _as_float(precs[i]),
                 "precipitation_probability": _parse_probability(probs[i]),

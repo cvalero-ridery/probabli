@@ -75,17 +75,17 @@ def run_pipeline(
 
     # ── Date windows ────────────────────────────────────────────
     hist_start   = dt.date(today.year, 1, 1)
-    hist_end     = today - dt.timedelta(days=params.recency_window_days)
+    hist_end     = today - dt.timedelta(days=params.recency_window_days + 1)
     recent_start = today - dt.timedelta(days=params.recency_window_days)
     recent_end   = today - dt.timedelta(days=1)   # yesterday (today may be partial)
 
-    if hist_end < hist_start:
-        # Start of year: not enough history yet — use all data up to yesterday
-        hist_start = recent_start
-        hist_end   = recent_end
+    no_hist_window = hist_end < hist_start
 
     print(f"[ECR Pipeline v2]  today={today}")
-    print(f"  Historical : {hist_start} -> {hist_end}")
+    if no_hist_window:
+        print(f"  Historical : (empty — no-history mode, hist_end {hist_end} < hist_start {hist_start})")
+    else:
+        print(f"  Historical : {hist_start} -> {hist_end}")
     print(f"  Recent     : {recent_start} -> {recent_end}")
     print(f"  Forecast   : {today} + {params.forecast_days - 1} days")
     print(f"  Rec. weight: {recency_weight}x")
@@ -101,12 +101,17 @@ def run_pipeline(
     # ── Phase 1: historical data (with daily cache) ──────────────
     # Historical data is queried from Redshift only once per calendar day.
     # Subsequent runs on the same day load from the gzip+pickle cache (~1 s).
-    if not force_refresh:
-        hist_rows = cache.load(hist_end)
+    hist_rows: list[dict] = []
+    if no_hist_window:
+        print("\n[1/4] Historical window empty — skipping Redshift extraction")
+    elif not force_refresh:
+        hist_rows = cache.load(hist_end) or []
     else:
-        hist_rows = None
+        hist_rows = []
 
-    if hist_rows is not None:
+    if no_hist_window:
+        pass
+    elif hist_rows:
         print(f"\n[1/4] Historical data loaded from cache  ({len(hist_rows):,} rows)")
     else:
         print("\n[1/4] Extracting historical data from Redshift...")
@@ -189,6 +194,7 @@ def run_pipeline(
         rolling_blend_weight=params.rolling_blend_weight,
         tenure_min_days=params.tenure_min_days,
         confidence_inactive=params.confidence_inactive,
+        days_since_last_connection=days_since,
     )
     summary_rows = recompute_summary(raw_rows)
 
@@ -317,6 +323,12 @@ def run_pipeline(
             print(f"  [OK] Rain-adjusted predictions updated ({adjusted:,} rows)")
         except Exception as exc:
             print(f"  [WARN] Rain-adjusted recompute failed: {exc}")
+        try:
+            from application.adjust_predictions_live import adjust_predictions_live
+            live_adjusted = adjust_predictions_live()
+            print(f"  [OK] Live-adjusted predictions updated ({live_adjusted:,} rows)")
+        except Exception as exc:
+            print(f"  [WARN] Live-adjusted recompute failed: {exc}")
     except Exception as exc:
         print(f"  [WARN] PostgreSQL sync failed: {exc}")
         print("         Run: python -m application.sync_postgres --mongo-ids-only")

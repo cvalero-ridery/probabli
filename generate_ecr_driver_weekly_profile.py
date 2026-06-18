@@ -377,7 +377,7 @@ ORDER BY 1, 3;
 
 # Tipos alias para legibilidad
 CountsKey  = tuple[int, int, str, int]   # (provider_id, weekday, bucket, hour)
-DenomsKey  = tuple[int, str]             # (weekday, bucket)
+DenomsKey  = tuple[int, int, str]        # (provider_id, weekday, bucket)
 CountsDict = dict[CountsKey, float]
 DenomsDict = dict[DenomsKey, float]
 
@@ -401,15 +401,18 @@ def build_counts(
     counts : CountsDict
         Número de días en que cada (conductor, weekday, bucket, hora) tuvo conexión.
     denoms : DenomsDict
-        Número total de días en cada (weekday, bucket), independientemente
-        de si algún conductor estuvo activo. Es el denominador de la probabilidad.
+        Días elegibles por (conductor, weekday, bucket). Excluye fechas anteriores
+        a la primera observación del conductor para no penalizar conductores nuevos.
     """
     # Mapa (conductor, fecha) → [hour_0, ..., hour_23]
     connected_map: dict[tuple[int, dt.date], list[int]] = {}
+    first_observed_date_by_driver: dict[int, dt.date] = {}
     for row in daily_rows:
         pid  = int(row["provider_id"])
         date = dt.date.fromisoformat(row["observed_date"])
         connected_map[(pid, date)] = [int(row[f"hour_{h}"]) for h in range(24)]
+        if pid not in first_observed_date_by_driver or date < first_observed_date_by_driver[pid]:
+            first_observed_date_by_driver[pid] = date
 
     provider_ids: set[int] = {int(r["provider_id"]) for r in daily_rows}
 
@@ -419,9 +422,13 @@ def build_counts(
     current = start_date
     while current <= end_date:
         ctx = classify_date(current)
-        denoms[(ctx.weekday, ctx.bucket)] += 1
 
         for pid in provider_ids:
+            first_obs = first_observed_date_by_driver.get(pid)
+            if first_obs is None or current < first_obs:
+                continue
+
+            denoms[(pid, ctx.weekday, ctx.bucket)] += 1
             hours = connected_map.get((pid, current), [0] * 24)
             for hour in range(24):
                 if hours[hour]:
@@ -478,13 +485,13 @@ def _lookup_prob(
     hace fallback al siguiente bucket más general.
     """
     bucket = ctx.bucket
-    denom  = denoms.get((ctx.weekday, bucket), 0)
+    denom  = denoms.get((pid, ctx.weekday, bucket), 0)
 
     # Fallback si los datos del bucket primario son insuficientes
     if denom < MIN_BUCKET_DAYS:
         fallback = ctx.fallback_bucket
         if fallback is not None:
-            fb_denom = denoms.get((ctx.weekday, fallback), 0)
+            fb_denom = denoms.get((pid, ctx.weekday, fallback), 0)
             if fb_denom >= MIN_BUCKET_DAYS:
                 bucket = fallback
                 denom  = fb_denom
@@ -640,20 +647,30 @@ def compute_rolling_rates(
     esa franja horaria recientemente, independientemente del día.
     """
     window_map = _build_recent_map(hist_rows, recent_rows, today, ROLLING_WINDOW_DAYS)
+    window_floor = today - dt.timedelta(days=ROLLING_WINDOW_DAYS)
 
     hour_counts: dict[tuple[int, int], int] = defaultdict(int)
-    driver_days_seen: dict[int, int] = defaultdict(int)
+    first_recent_observed: dict[int, dt.date] = {}
 
-    for (pid, _d), hours in window_map.items():
-        driver_days_seen[pid] += 1
+    for (pid, d), hours in window_map.items():
+        if pid not in first_recent_observed or d < first_recent_observed[pid]:
+            first_recent_observed[pid] = d
         for h, connected in enumerate(hours):
             if connected:
                 hour_counts[(pid, h)] += 1
 
     rates: dict[tuple[int, int], float] = {}
-    for (pid, hour), count in hour_counts.items():
-        denom = driver_days_seen.get(pid, ROLLING_WINDOW_DAYS)
-        rates[(pid, hour)] = count / denom if denom > 0 else 0.0
+    for pid, first_obs in first_recent_observed.items():
+        eligible_days = min(
+            ROLLING_WINDOW_DAYS,
+            (today - max(first_obs, window_floor)).days,
+        )
+        if eligible_days <= 0:
+            continue
+        for hour in range(24):
+            count = hour_counts.get((pid, hour), 0)
+            rates[(pid, hour)] = count / eligible_days
+
     return rates
 
 
@@ -675,6 +692,7 @@ def apply_adjustments(
     activity_states: dict[int, dict],
     rolling_rates: dict[tuple[int, int], float],
     driver_tenure: dict[int, int],
+    days_since_last_connection: dict[int, int] | None = None,
 ) -> list[dict]:
     """Aplica los tres ajustes a cada fila de predicción.
 
@@ -699,34 +717,44 @@ def apply_adjustments(
         for k in group_sum if group_cnt[k] > 0
     }
 
+    days_since = days_since_last_connection or {}
+
     adjusted: list[dict] = []
     for row in raw_rows:
         pid   = int(row["provider_id"])
         hour  = int(row["hour_of_day"])
         fdate = row["forecast_date"]
-        p     = float(row["probability_connected"])
+        p_base = float(row["probability_connected"])
 
         # 1 · Rolling blend
         p_roll = rolling_rates.get((pid, hour), 0.0)
-        p = (1 - ROLLING_BLEND_WEIGHT) * p + ROLLING_BLEND_WEIGHT * p_roll
+        p_after_rolling = (1 - ROLLING_BLEND_WEIGHT) * p_base + ROLLING_BLEND_WEIGHT * p_roll
 
         # 2 · Antigüedad: blend hacia promedio de activos si poco historial
         tenure = driver_tenure.get(pid, 0)
-        w = min(1.0, tenure / TENURE_MIN_DAYS)          # 0 = nuevo, 1 = veterano
-        p_grp = group_avg.get((fdate, hour), p)
-        p = w * p + (1 - w) * p_grp
+        tenure_weight = min(1.0, tenure / TENURE_MIN_DAYS)
+        p_grp = group_avg.get((fdate, hour), p_after_rolling)
+        p_after_tenure = tenure_weight * p_after_rolling + (1 - tenure_weight) * p_grp
 
         # 3 · Confianza por estado de actividad
-        act   = activity_states.get(pid, {"state": "inactivo", "confidence": CONFIDENCE_INACTIVE, "days_active_14d": 0})
-        p_final = round(p * act["confidence"], 4)
+        act = activity_states.get(pid, {"state": "inactivo", "confidence": CONFIDENCE_INACTIVE, "days_active_14d": 0})
+        activity_multiplier = act["confidence"]
+        p_final = round(p_after_tenure * activity_multiplier, 4)
 
         new_row = dict(row)
-        new_row["probability_base"]      = row["probability_connected"]   # antes de ajustes
-        new_row["probability_connected"] = f"{p_final:.4f}"
-        new_row["activity_state"]        = act["state"]
-        new_row["activity_confidence"]   = f"{act['confidence']:.2f}"
-        new_row["days_active_14d"]       = act["days_active_14d"]
-        new_row["driver_tenure_days"]    = tenure
+        new_row["probability_base"]           = row["probability_connected"]
+        new_row["rolling_rate_14d"]           = f"{p_roll:.4f}"
+        new_row["probability_after_rolling"]  = f"{p_after_rolling:.4f}"
+        new_row["group_prior_probability"]    = f"{p_grp:.4f}"
+        new_row["tenure_weight"]              = f"{tenure_weight:.4f}"
+        new_row["probability_after_tenure"]   = f"{p_after_tenure:.4f}"
+        new_row["activity_multiplier"]        = f"{activity_multiplier:.2f}"
+        new_row["days_since_last_connection"] = days_since.get(pid, 999)
+        new_row["probability_connected"]      = f"{p_final:.4f}"
+        new_row["activity_state"]             = act["state"]
+        new_row["activity_confidence"]        = f"{activity_multiplier:.2f}"
+        new_row["days_active_14d"]            = act["days_active_14d"]
+        new_row["driver_tenure_days"]         = tenure
         adjusted.append(new_row)
 
     return adjusted
@@ -982,18 +1010,18 @@ def main() -> None:
     recency_weight = args.recency_weight
 
     # ── Ventanas de fecha ────────────────────────────────────
-    hist_start  = dt.date(today.year, 1, 1)
-    hist_end    = today - dt.timedelta(days=RECENCY_WINDOW_DAYS)   # excluye últimos 3 días
-    recent_start = today - dt.timedelta(days=RECENCY_WINDOW_DAYS)  # últimos 3 días
+    hist_start   = dt.date(today.year, 1, 1)
+    hist_end     = today - dt.timedelta(days=RECENCY_WINDOW_DAYS + 1)
+    recent_start = today - dt.timedelta(days=RECENCY_WINDOW_DAYS)
     recent_end   = today - dt.timedelta(days=1)                    # ayer (hoy puede ser parcial)
 
-    if hist_end < hist_start:
-        # Inicio de año: no hay suficiente histórico, usar todo hasta ayer
-        hist_start = recent_start
-        hist_end   = recent_end
+    no_hist_window = hist_end < hist_start
 
     print(f"[ECR Pipeline v2]  today={today}")
-    print(f"  Histórico  : {hist_start} → {hist_end}")
+    if no_hist_window:
+        print(f"  Histórico  : (vacío — modo sin historial, hist_end {hist_end} < hist_start {hist_start})")
+    else:
+        print(f"  Histórico  : {hist_start} → {hist_end}")
     print(f"  Reciente   : {recent_start} → {recent_end}")
     print(f"  Forecast   : {today} + {FORECAST_DAYS - 1} días")
     print(f"  Peso rec.  : {recency_weight}×")
@@ -1003,17 +1031,21 @@ def main() -> None:
     # ── Fase 1: datos históricos (con caché) ─────────────────
     # El histórico sólo se consulta a Redshift UNA VEZ por día.
     # Las corridas 2ª y 3ª del mismo día cargan el caché (~1 s).
-    cached = load_hist_cache(hist_end)
-    if cached is not None:
-        hist_rows = cached
-        print(f"\n[1/4] Histórico cargado desde caché  ({len(hist_rows):,} filas)")
+    hist_rows: list[dict[str, str]] = []
+    if no_hist_window:
+        print("\n[1/4] Ventana histórica vacía — omitiendo extracción")
     else:
-        print("\n[1/4] Extrayendo histórico desde Redshift...")
-        hist_rows = run_psql_rows(
-            extract_daily_sql(hist_start.isoformat(), hist_end.isoformat()), conn
-        )
-        save_hist_cache(hist_end, hist_rows)
-        print(f"      {len(hist_rows):,} filas guardadas en caché")
+        cached = load_hist_cache(hist_end)
+        if cached is not None:
+            hist_rows = cached
+            print(f"\n[1/4] Histórico cargado desde caché  ({len(hist_rows):,} filas)")
+        else:
+            print("\n[1/4] Extrayendo histórico desde Redshift...")
+            hist_rows = run_psql_rows(
+                extract_daily_sql(hist_start.isoformat(), hist_end.isoformat()), conn
+            )
+            save_hist_cache(hist_end, hist_rows)
+            print(f"      {len(hist_rows):,} filas guardadas en caché")
 
     # ── Fase 2: datos recientes + blend ──────────────────────
     print("[2/4] Extrayendo datos recientes y mezclando...")
@@ -1051,7 +1083,10 @@ def main() -> None:
 
     days_since      = compute_days_since_last_connection(hist_rows, recent_rows, today)
     mongo_ids       = extract_mongo_ids(hist_rows, recent_rows)
-    raw_rows        = apply_adjustments(raw_rows, activity_states, rolling_rates, driver_tenure)
+    raw_rows        = apply_adjustments(
+        raw_rows, activity_states, rolling_rates, driver_tenure,
+        days_since_last_connection=days_since,
+    )
     summary_rows = recompute_summary(raw_rows)
 
     print(f"      Muestra ajustada:")
@@ -1076,6 +1111,9 @@ def main() -> None:
         "hour_of_day", "is_post_quincena", "is_holiday", "is_banking_holiday",
         "context_bucket", "used_bucket",
         "probability_connected", "probability_base",
+        "rolling_rate_14d", "probability_after_rolling",
+        "group_prior_probability", "tenure_weight", "probability_after_tenure",
+        "activity_multiplier", "days_since_last_connection",
         "activity_state", "activity_confidence", "days_active_14d", "driver_tenure_days",
     ]
     summary_fieldnames = [

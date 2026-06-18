@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 # ─────────────────────────────────────────────────────────────
 
 CountsKey  = tuple[int, int, str, int]   # (provider_id, weekday, bucket, hour)
-DenomsKey  = tuple[int, str]             # (weekday, bucket)
+DenomsKey  = tuple[int, int, str]        # (provider_id, weekday, bucket)
 CountsDict = dict[CountsKey, float]
 DenomsDict = dict[DenomsKey, float]
 
@@ -72,16 +72,19 @@ def build_counts(
     counts : CountsDict
         Number of days each (driver, weekday, bucket, hour) had a connection.
     denoms : DenomsDict
-        Total days per (weekday, bucket) — the probability denominator.
-        Computed over all calendar days in [start_date, end_date], independent
-        of whether any driver was active that day.
+        Eligible calendar days per (driver, weekday, bucket) — the probability
+        denominator. Days before a driver's first observed date are excluded so
+        new drivers are not penalized with artificial non-connection days.
     """
     # Build (driver, date) → [hour_0, ..., hour_23] lookup
     connected_map: dict[tuple[int, dt.date], list[int]] = {}
+    first_observed_date_by_driver: dict[int, dt.date] = {}
     for row in daily_rows:
         pid  = int(row["provider_id"])
         date = dt.date.fromisoformat(row["observed_date"])
         connected_map[(pid, date)] = [int(row[f"hour_{h}"]) for h in range(24)]
+        if pid not in first_observed_date_by_driver or date < first_observed_date_by_driver[pid]:
+            first_observed_date_by_driver[pid] = date
 
     provider_ids: set[int] = {int(r["provider_id"]) for r in daily_rows}
 
@@ -91,9 +94,13 @@ def build_counts(
     current = start_date
     while current <= end_date:
         ctx = classify_date(current)
-        denoms[(ctx.weekday, ctx.bucket)] += 1
 
         for pid in provider_ids:
+            first_obs = first_observed_date_by_driver.get(pid)
+            if first_obs is None or current < first_obs:
+                continue
+
+            denoms[(pid, ctx.weekday, ctx.bucket)] += 1
             hours = connected_map.get((pid, current), [0] * 24)
             for hour in range(24):
                 if hours[hour]:
@@ -185,13 +192,13 @@ def _lookup_prob(
         (probability rounded to 4 decimal places, bucket actually used)
     """
     bucket = ctx.bucket
-    denom  = denoms.get((ctx.weekday, bucket), 0)
+    denom  = denoms.get((pid, ctx.weekday, bucket), 0)
 
     # Fall back to next bucket if primary has insufficient historical data
     if denom < min_bucket_days:
         fallback = ctx.fallback_bucket
         if fallback is not None:
-            fb_denom = denoms.get((ctx.weekday, fallback), 0)
+            fb_denom = denoms.get((pid, ctx.weekday, fallback), 0)
             if fb_denom >= min_bucket_days:
                 bucket = fallback
                 denom  = fb_denom
@@ -406,24 +413,33 @@ def compute_rolling_rates(
     Returns
     -------
     dict[(provider_id, hour), float]
-        Fraction of observed days in the window that the driver was connected
-        during that hour.
+        Connection rate per hour using eligible calendar days in the window as
+        the denominator (not only days with a Redshift row).
     """
     window_map = _build_recent_map(hist_rows, recent_rows, today, rolling_window_days)
+    window_floor = today - dt.timedelta(days=rolling_window_days)
 
     hour_counts: dict[tuple[int, int], int] = defaultdict(int)
-    driver_days_seen: dict[int, int] = defaultdict(int)
+    first_recent_observed: dict[int, dt.date] = {}
 
-    for (pid, _d), hours in window_map.items():
-        driver_days_seen[pid] += 1
+    for (pid, d), hours in window_map.items():
+        if pid not in first_recent_observed or d < first_recent_observed[pid]:
+            first_recent_observed[pid] = d
         for h, connected in enumerate(hours):
             if connected:
                 hour_counts[(pid, h)] += 1
 
     rates: dict[tuple[int, int], float] = {}
-    for (pid, hour), count in hour_counts.items():
-        denom = driver_days_seen.get(pid, rolling_window_days)
-        rates[(pid, hour)] = count / denom if denom > 0 else 0.0
+    for pid, first_obs in first_recent_observed.items():
+        eligible_days = min(
+            rolling_window_days,
+            (today - max(first_obs, window_floor)).days,
+        )
+        if eligible_days <= 0:
+            continue
+        for hour, count in ((h, hour_counts.get((pid, h), 0)) for h in range(24)):
+            rates[(pid, hour)] = count / eligible_days
+
     return rates
 
 
@@ -557,6 +573,7 @@ def apply_adjustments(
     rolling_blend_weight: float,
     tenure_min_days: int,
     confidence_inactive: float,
+    days_since_last_connection: dict[int, int] | None = None,
 ) -> list[dict]:
     """Apply three sequential behavioral adjustments to forecast rows.
 
@@ -584,13 +601,17 @@ def apply_adjustments(
         Days of history needed for full individual weight (typically 21).
     confidence_inactive : float
         Fallback confidence for drivers not found in activity_states.
+    days_since_last_connection : dict[int, int] | None
+        Output of compute_days_since_last_connection(). Optional audit field.
 
     Returns
     -------
     list[dict]
         Adjusted rows with added fields:
-        probability_base, activity_state, activity_confidence,
-        days_active_14d, driver_tenure_days.
+        probability_base, rolling_rate_14d, probability_after_rolling,
+        group_prior_probability, tenure_weight, probability_after_tenure,
+        activity_multiplier, days_since_last_connection, activity_state,
+        activity_confidence, days_active_14d, driver_tenure_days.
     """
     # Pre-compute group average per (date, hour) over active drivers — used as
     # the blend target for new drivers with insufficient history.
@@ -607,37 +628,47 @@ def apply_adjustments(
         for k in group_sum if group_cnt[k] > 0
     }
 
+    days_since = days_since_last_connection or {}
+
     adjusted: list[dict] = []
     for row in raw_rows:
         pid   = int(row["provider_id"])
         hour  = int(row["hour_of_day"])
         fdate = row["forecast_date"]
-        p     = float(row["probability_connected"])
+        p_base = float(row["probability_connected"])
 
         # 1 · Rolling blend: mix historical prob with recent hourly rate
         p_roll = rolling_rates.get((pid, hour), 0.0)
-        p = (1 - rolling_blend_weight) * p + rolling_blend_weight * p_roll
+        p_after_rolling = (1 - rolling_blend_weight) * p_base + rolling_blend_weight * p_roll
 
         # 2 · Tenure smoothing: blend new drivers toward the active group average
         tenure = driver_tenure.get(pid, 0)
-        w = min(1.0, tenure / tenure_min_days)   # 0.0 = new driver, 1.0 = veteran
-        p_grp = group_avg.get((fdate, hour), p)
-        p = w * p + (1 - w) * p_grp
+        tenure_weight = min(1.0, tenure / tenure_min_days)   # 0.0 = new, 1.0 = veteran
+        p_grp = group_avg.get((fdate, hour), p_after_rolling)
+        p_after_tenure = tenure_weight * p_after_rolling + (1 - tenure_weight) * p_grp
 
         # 3 · Activity confidence: scale by driver's recent activity state
         act = activity_states.get(
             pid,
             {"state": "inactive", "confidence": confidence_inactive, "days_active_14d": 0},
         )
-        p_final = round(p * act["confidence"], 4)
+        activity_multiplier = act["confidence"]
+        p_final = round(p_after_tenure * activity_multiplier, 4)
 
         new_row = dict(row)
-        new_row["probability_base"]      = row["probability_connected"]   # before adjustments
-        new_row["probability_connected"] = f"{p_final:.4f}"
-        new_row["activity_state"]        = act["state"]
-        new_row["activity_confidence"]   = f"{act['confidence']:.2f}"
-        new_row["days_active_14d"]       = act["days_active_14d"]
-        new_row["driver_tenure_days"]    = tenure
+        new_row["probability_base"]           = row["probability_connected"]
+        new_row["rolling_rate_14d"]           = f"{p_roll:.4f}"
+        new_row["probability_after_rolling"] = f"{p_after_rolling:.4f}"
+        new_row["group_prior_probability"]  = f"{p_grp:.4f}"
+        new_row["tenure_weight"]              = f"{tenure_weight:.4f}"
+        new_row["probability_after_tenure"]   = f"{p_after_tenure:.4f}"
+        new_row["activity_multiplier"]        = f"{activity_multiplier:.2f}"
+        new_row["days_since_last_connection"] = days_since.get(pid, 999)
+        new_row["probability_connected"]      = f"{p_final:.4f}"
+        new_row["activity_state"]             = act["state"]
+        new_row["activity_confidence"]        = f"{activity_multiplier:.2f}"
+        new_row["days_active_14d"]            = act["days_active_14d"]
+        new_row["driver_tenure_days"]         = tenure
         adjusted.append(new_row)
 
     return adjusted

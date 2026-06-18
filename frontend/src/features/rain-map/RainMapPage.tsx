@@ -41,17 +41,29 @@ function HourSelector({
   selectedHour,
   onSelectHour,
   forecastHours,
+  minHour = 0,
 }: {
   selectedHour: number
   onSelectHour: (hour: number) => void
   forecastHours: Set<number>
+  minHour?: number
 }) {
   return (
     <div className="flex gap-1 w-full overflow-x-auto pb-1">
       {Array.from({ length: 24 }, (_, h) => {
-        const hasForecast = forecastHours.size === 0 || forecastHours.has(h)
+        const isPastToday = h < minHour
+        const hasForecast = !isPastToday && (forecastHours.size === 0 || forecastHours.has(h))
         return (
-        <Tooltip key={h} content={hasForecast ? formatHour12(h) : `${formatHour12(h)} · sin pronóstico`}>
+        <Tooltip
+          key={h}
+          content={
+            isPastToday
+              ? `${formatHour12(h)} · hora pasada`
+              : hasForecast
+                ? formatHour12(h)
+                : `${formatHour12(h)} · sin pronóstico`
+          }
+        >
           <button
             type="button"
             onClick={() => onSelectHour(h)}
@@ -109,19 +121,32 @@ export function RainMapPage() {
     [summaryData],
   )
 
+  const isToday = date === today
+  const currentHour = getCaracasHour()
+  const minHour = isToday ? currentHour : 0
+
   useEffect(() => {
     if (availableDates.length && !availableDates.includes(date)) {
       setDate(availableDates[0])
     }
   }, [availableDates, date])
 
-  // Default to the first hour that has forecast data (past hours today have none).
+  // On today, keep selection on current hour or later when data arrives.
+  useEffect(() => {
+    if (!isToday) return
+    if (selectedHour >= minHour) return
+    setSelectedHour(minHour)
+  }, [isToday, minHour, selectedHour])
+
   useEffect(() => {
     if (!summaryData?.hours.length) return
     if (forecastHours.has(selectedHour)) return
-    const first = [...summaryData.hours].sort((a, b) => a.hour - b.hour)[0]?.hour
+    const candidates = summaryData.hours
+      .filter((h) => h.hour >= minHour)
+      .sort((a, b) => a.hour - b.hour)
+    const first = candidates[0]?.hour
     if (first != null) setSelectedHour(first)
-  }, [summaryData, forecastHours, selectedHour])
+  }, [summaryData, forecastHours, selectedHour, minHour])
 
   const { data: hexData, isLoading } = useClimateHexagons(date, selectedHour)
 
@@ -190,10 +215,11 @@ export function RainMapPage() {
             selectedHour={selectedHour}
             onSelectHour={setSelectedHour}
             forecastHours={forecastHours}
+            minHour={minHour}
           />
           {!isLoading && polygons.length === 0 && (
             <p className="text-xs text-amber-600 dark:text-amber-400">
-              Sin datos para esta hora — el pronóstico solo incluye horas futuras. Elige otra hora o fecha.
+              Sin datos para esta hora. Ejecuta <code className="font-mono">make climate-forecast</code> si el pronóstico no se ha sincronizado.
             </p>
           )}
           <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">

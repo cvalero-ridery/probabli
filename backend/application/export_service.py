@@ -24,6 +24,9 @@ _RAW_FIELDNAMES = [
     "hour_of_day", "is_post_quincena", "is_holiday", "is_banking_holiday",
     "context_bucket", "used_bucket",
     "probability_connected", "probability_base",
+    "rolling_rate_14d", "probability_after_rolling",
+    "group_prior_probability", "tenure_weight", "probability_after_tenure",
+    "activity_multiplier", "days_since_last_connection",
     "activity_state", "activity_confidence", "days_active_14d", "driver_tenure_days",
 ]
 

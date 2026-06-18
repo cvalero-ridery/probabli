@@ -84,6 +84,11 @@ async def get_predictions(
                     if r.get("probability_rain_adjusted") is not None
                     else None
                 ),
+                probability_live_adjusted=(
+                    float(r["probability_live_adjusted"])
+                    if r.get("probability_live_adjusted") is not None
+                    else None
+                ),
             )
             for r in sorted(hours_rows, key=lambda x: int(x["hour_of_day"]))
         ]

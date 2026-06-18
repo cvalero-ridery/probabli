@@ -14,6 +14,7 @@ class HourPrediction(BaseModel):
     probability_base: float
     probability_connected: float
     probability_rain_adjusted: Optional[float] = None
+    probability_live_adjusted: Optional[float] = None
 
 
 class DriverPrediction(BaseModel):

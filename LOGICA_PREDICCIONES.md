@@ -14,16 +14,27 @@ Ejemplo: `conductor 4821 · jueves · 17:00 → 0.68` significa que históricame
 
 Se consulta la tabla `driver_connection_times_totals` en Redshift, que tiene una fila por conductor por día con 24 columnas binarias (`hour_0` … `hour_23`) indicando si el conductor estuvo conectado al menos un minuto en esa hora.
 
-El histórico abarca desde el 1 de enero del año en curso hasta 3 días antes de hoy.
+El histórico abarca desde el 1 de enero del año en curso hasta **4 días antes de hoy** (sin solaparse con la ventana reciente).
 
-### Conteos crudos
-
-Para cada combinación de `(conductor, día_semana, contexto_del_día, hora)` se cuenta cuántos días históricos el conductor estuvo conectado. El denominador es el número total de días de ese tipo que existieron en el período, independientemente de si el conductor estuvo activo.
-
-La probabilidad base sería simplemente:
+### Ventanas de fecha (sin solapamiento)
 
 ```
-P = días_conectado / días_totales_del_tipo
+hist_start   = 1 de enero del año en curso
+hist_end     = hoy − (RECENCY_WINDOW_DAYS + 1)    # ej. hoy−4 con ventana de 3 días
+recent_start = hoy − RECENCY_WINDOW_DAYS          # ej. hoy−3
+recent_end   = ayer
+```
+
+Ningún día aparece en ambas ventanas. Si `hist_end < hist_start` (inicio de año), el histórico queda vacío y solo corre la ventana reciente.
+
+### Conteos crudos y denominador por conductor
+
+Para cada combinación de `(conductor, día_semana, contexto_del_día, hora)` se cuenta cuántos días el conductor estuvo conectado. El denominador es el número de **días elegibles de ese tipo desde la primera fecha observada del conductor**, no desde el inicio global del año.
+
+Esto evita penalizar conductores nuevos o reactivados con meses artificiales de “no conectado”.
+
+```
+P = días_conectado / días_elegibles_del_tipo_desde_primera_observación
 ```
 
 ### Contextos del día (buckets)
@@ -37,60 +48,48 @@ No todos los días son iguales. El sistema clasifica cada fecha en uno de estos 
 | `post_quincena` | 5 días después del 1 o el 15 del mes (días de pago de Ridery) |
 | `normal` | Cualquier otro día |
 
-Esto significa que un miércoles normal y un miércoles post-quincena tienen probabilidades distintas para el mismo conductor, porque el comportamiento de conexión cambia con el dinero recién recibido.
-
-Si un contexto tiene menos de 3 días históricos (por ejemplo, solo hay 2 feriados en el histórico), el sistema hace **fallback** al contexto más general para evitar estimaciones ruidosas.
+Si un contexto tiene menos de 3 días históricos, el sistema hace **fallback** al contexto más general.
 
 ---
 
 ## Fase 2 — Corrección reciente (blend bayesiano)
 
-El histórico anual captura patrones estables, pero no detecta cambios recientes en el comportamiento de un conductor (se fue de vacaciones, cambió de horario, empezó a trabajar más). Para esto se usa una ventana de los **últimos 3 días**.
-
-### Fórmula de blend (pseudo-conteo bayesiano)
+Ventana de los **últimos 3 días** (sin solapar con el histórico).
 
 ```
 conteos_finales = hist_count + 5 × recent_count
-días_finales    = hist_days  + 5 × recent_days
+días_finales    = hist_denom  + 5 × recent_denom
 
 P_base = conteos_finales / días_finales
 ```
 
-Cada día reciente cuenta como si fueran **5 días históricos**. Esto da más peso a lo que pasó en los últimos 3 días sin descartar el patrón de todo el año.
-
-Si el conductor no se conectó en los últimos 3 días, el blend suaviza hacia abajo. Si se conectó más de lo usual, sube.
+Cada día reciente cuenta como **5 días históricos**.
 
 ---
 
 ## Fase 3 — Ajustes por comportamiento reciente
 
-Una vez calculada la probabilidad base, se aplican tres correcciones adicionales en orden:
-
 ### 3.1 Rolling blend (momentum por hora)
 
-Se calcula la tasa de conexión real de los últimos 14 días para cada combinación `(conductor, hora)`, ignorando el día de semana. Esto captura si el conductor está en un período de alta o baja actividad independientemente del contexto del día.
+Tasa de conexión de los últimos 14 días por `(conductor, hora)`, ignorando día de semana.
+
+El denominador usa **días calendario elegibles** en la ventana (desde la primera observación reciente del conductor), no solo los días con fila en Redshift. Esto evita sobreestimar conductores con pocas observaciones recientes.
 
 ```
-P = 0.75 × P_base  +  0.25 × tasa_rolling_14d
-```
+eligible_days = min(14, hoy − max(primera_obs_reciente, hoy−14))
+tasa_rolling  = conexiones_en_hora / eligible_days
 
-El 25% de peso al rolling evita que el sistema sea demasiado conservador con conductores que cambiaron de hábitos recientemente.
+P = 0.75 × P_base + 0.25 × tasa_rolling
+```
 
 ### 3.2 Corrección por antigüedad (tenure)
 
-Un conductor con solo 5 días de historial genera estimaciones muy ruidosas (una sola observación puede dar P=1.0 o P=0.0). Para suavizar esto, los conductores con menos de **21 días** de historial activo se mezclan con el promedio del grupo:
-
 ```
 w = min(1.0, días_historial / 21)
-
-P = w × P_individual  +  (1 - w) × P_promedio_grupo_activo
+P = w × P_individual + (1 − w) × P_promedio_grupo_activo
 ```
 
-Un conductor nuevo (w=0) recibe el promedio del grupo. Uno con 21+ días (w=1) usa su perfil propio con total confianza.
-
 ### 3.3 Multiplicador de estado de actividad
-
-Se evalúa cuántos días de los últimos 14 estuvo activo el conductor y se aplica un multiplicador:
 
 | Estado | Criterio | Multiplicador |
 |---|---|---|
@@ -98,27 +97,105 @@ Se evalúa cuántos días de los últimos 14 estuvo activo el conductor y se apl
 | **Derivando** | 1–3 días conectado en últimos 14 | × 0.55 |
 | **Inactivo** | 0 días conectado en últimos 14 | × 0.15 |
 
-Un conductor inactivo puede tener un perfil histórico excelente, pero si no se ha conectado en dos semanas, su probabilidad real se reduce drásticamente. El multiplicador 0.15 no lleva la probabilidad a cero — deja abierta la posibilidad de que vuelva.
-
 ---
 
-## Probabilidad final
-
-Aplicando los tres ajustes en orden:
+## Probabilidad final y campos de auditoría
 
 ```
 P1 = 0.75 × P_base + 0.25 × rolling_14d           (momentum)
-P2 = w × P1 + (1 - w) × promedio_activos           (antigüedad)
+P2 = w × P1 + (1 − w) × promedio_activos           (antigüedad)
 P_final = P2 × multiplicador_actividad             (estado)
 ```
 
-El CSV y el visualizador guardan tanto `probability_base` (antes de ajustes) como `probability_connected` (final), para poder auditar el impacto de cada corrección.
+El CSV y el visualizador exponen cada paso intermedio:
+
+| Campo | Descripción |
+|---|---|
+| `probability_base` | Tras blend histórico + reciente |
+| `rolling_rate_14d` | Tasa rolling usada en el blend |
+| `probability_after_rolling` | Tras paso 3.1 |
+| `group_prior_probability` | Promedio del grupo activo usado en tenure |
+| `tenure_weight` | Peso del perfil individual (0–1) |
+| `probability_after_tenure` | Tras paso 3.2 |
+| `activity_multiplier` | Factor de confianza por estado |
+| `days_since_last_connection` | Días desde la última conexión |
+| `probability_connected` | Probabilidad final |
+
+---
+
+## Fase 4 — Ajuste por lluvia (solo Caracas)
+
+La lluvia es una capa **post-pipeline**, aplicada después de `probability_connected`. Solo afecta conductores con `city = caracas`.
+
+### Sensibilidad a la lluvia (`rain_sensitivity`)
+
+Se calcula por conductor comparando su tasa de conexión en horas lluviosas vs secas (datos históricos cruzados con clima observado de Caracas):
+
+```
+rain_sensitivity = rate_connected_rainy − rate_connected_dry
+```
+
+- Negativo → conecta menos cuando llueve (aversión a la lluvia)
+- Positivo → conecta más cuando llueve
+- `null` → muestras insuficientes (< 20 slots lluviosos o secos)
+
+Requiere al menos 20 horas clasificadas como lluviosas y 20 como secas.
+
+### Probabilidad ajustada por lluvia (`probability_rain_adjusted`)
+
+Cuando hay pronóstico de precipitación para la hora objetivo:
+
+```
+probability_rain_adjusted = clamp01(
+    probability_connected + rain_sensitivity × avg_pop
+)
+```
+
+`avg_pop` es la probabilidad de precipitación citywide de Caracas para esa fecha/hora (de `climate_forecast`).
+
+Conductores sin `rain_sensitivity` o fuera de Caracas mantienen `probability_rain_adjusted = probability_connected`.
+
+### Clasificación en UI
+
+| Nivel | Umbral (`rain_sensitivity`) |
+|---|---|
+| Alta sensibilidad | ≤ −0.15 |
+| Media sensibilidad | ≤ −0.05 |
+| Baja sensibilidad | > −0.05 y < 0 |
+| No relacionado | ≥ 0 y ≤ 0.05 |
+| Lluvia lover | > 0.05 |
+
+---
+
+## Fase 5 — Ajuste por conexión real (cada 15 minutos, solo hoy)
+
+Capa **post-pipeline** que usa el tracker en vivo (`driver_location_current`, `driver_connections`). Se recalcula cada **15 minutos** y solo afecta las horas de **hoy** (hora actual → 23).
+
+### Cadena de probabilidad efectiva
+
+```
+probability_connected → probability_rain_adjusted → probability_live_adjusted
+```
+
+### Lógica
+
+- **Momentum:** conectado ahora → sube probabilidad en hora actual y horas futuras del perfil mientras `hours_connected < preferred_daily_hours`.
+- **Fatiga:** si ya cumplió su turno típico (ej. 8 h conectadas de 8 h previstas) → baja fuerte la probabilidad de seguir conectado.
+- **Desconexión parcial:** conectó antes hoy pero está offline → penalización en horas futuras.
+- **Arranque tardío:** hora pico, no conectado, minutos avanzando → penalización progresiva.
+
+`preferred_daily_hours` = cantidad de horas de hoy con probabilidad base ≥ 0.20.
+
+### Ejecución
+
+```bash
+make live-adjust   # manual
+# scheduler: automático cada :00, :15, :30, :45
+```
 
 ---
 
 ## Clasificación de turno
-
-Cada conductor se asigna a un bloque horario según en qué horas tiene mayor probabilidad promedio:
 
 | Bloque | Horas |
 |---|---|
@@ -128,40 +205,52 @@ Cada conductor se asigna a un bloque horario según en qué horas tiene mayor pr
 | Tarde | 15 – 19 |
 | Nocturno | 20 – 23 |
 
-Si la probabilidad promedio total del conductor (suma de las 24 horas / 24) es menor a 0.02, se clasifica como **Indeterminado** — conductor sin actividad real en el período.
+Si la probabilidad promedio total del conductor es menor a 0.02 → **Indeterminado**.
 
 ---
 
 ## Proyección de 5 días
 
-El sistema siempre proyecta **hoy + 4 días calendario**. Para cada fecha se aplica el contexto correcto (feriado, post-quincena, normal) y se usa la probabilidad del día de semana correspondiente. Si el pipeline se corre 3 veces al día, los días solapados se recalculan con los datos más recientes.
+Hoy + 4 días calendario. Cada fecha usa el contexto correcto (feriado, post-quincena, normal) y la probabilidad del día de semana correspondiente.
 
 ---
 
 ## Caché y optimización
 
-El histórico anual (~60 segundos de consulta) se guarda en disco en formato comprimido (`gzip + pickle`). Las corridas 2ª y 3ª del mismo día lo cargan en ~1 segundo. Solo los últimos 3 días se vuelven a consultar a Redshift en cada corrida.
+El histórico anual se guarda en disco (`gzip + pickle`). Las corridas 2ª y 3ª del mismo día lo cargan en ~1 segundo. Solo los últimos 3 días se vuelven a consultar a Redshift.
 
-El caché se invalida automáticamente al día siguiente (se incluye la fecha en el nombre del archivo).
+---
+
+## Backtesting
+
+Script separado: `python -m application.backtest_ecr_driver_weekly_profile --today YYYY-MM-DD`
+
+Evalúa calibración con evaluación **time-aware** (sin split aleatorio):
+
+1. Corre la lógica de features como si `--today` fuera el presente
+2. Genera predicciones para los próximos 5 días
+3. Cruza con outcomes reales de `driver_connection_times_totals`
+4. Produce Brier Score, calibración por buckets (0.00–0.10, …, 0.90–1.00) y comparación hora a hora de conductores esperados vs reales
+
+Salidas en `data/backtest/`:
+- `backtest_predictions_*.csv`
+- `backtest_calibration_*.csv`
+- `backtest_summary_*.csv`
 
 ---
 
 ## Historial de predicciones
 
-Cada corrida guarda en SQLite (`predictions_history.db`) la probabilidad predicha por `(conductor, fecha, hora)`. Cuando en el futuro se agreguen datos reales de conexión, el cruce permite:
-
-1. **Calibración**: medir si P=0.7 efectivamente ocurre 70% de las veces.
-2. **Entrenamiento de modelo ML**: LightGBM u otro modelo puede aprender qué features predicen mejor la conexión real.
-3. **Medición del impacto de pushes**: cruzar `push_notifications` con `predictions` y datos reales para saber si una notificación aumentó la probabilidad de conexión en la hora objetivo.
+Cada corrida guarda en SQLite (`predictions_history.db`) la probabilidad predicha por `(conductor, fecha, hora)`. Permite calibración, entrenamiento ML futuro y medición de impacto de pushes.
 
 ---
 
-## Parámetros clave (ajustables en `ecr_config.py`)
+## Parámetros clave (ajustables en `ecr_config.py` / `pipeline_params.py`)
 
 | Parámetro | Valor actual | Efecto |
 |---|---|---|
 | `RECENCY_WINDOW_DAYS` | 3 | Días recientes que corrigen el histórico |
-| `RECENCY_WEIGHT` | 5 | Cuánto vale cada día reciente vs histórico |
+| `RECENCY_WEIGHT` | 5 | Peso de cada día reciente vs histórico |
 | `ACTIVITY_WINDOW_DAYS` | 14 | Ventana para clasificar estado de actividad |
 | `ACTIVITY_THRESHOLD_ACTIVE` | 4 | Días mínimos para ser "activo" |
 | `CONFIDENCE_ACTIVE` | 1.00 | Multiplicador conductor activo |
@@ -171,3 +260,8 @@ Cada corrida guarda en SQLite (`predictions_history.db`) la probabilidad predich
 | `TENURE_MIN_DAYS` | 21 | Días mínimos para usar perfil individual |
 | `MIN_BUCKET_DAYS` | 3 | Mínimo histórico en un contexto para usarlo |
 | `FORECAST_DAYS` | 5 | Días a proyectar (incluye hoy) |
+| `MIN_RAIN_SAMPLES` | 20 | Mínimo slots lluviosos/secos para sensibilidad |
+| `RAIN_MM_THRESHOLD` | 0.0 | Umbral mm para clasificar hora como lluviosa |
+| `LIVE_CONNECTED_NOW_BLEND` | 0.82 | Peso de persistencia cuando está conectado ahora |
+| `LIVE_MOMENTUM_WEIGHT` | 0.35 | Boost por momentum en horas futuras del turno |
+| `LIVE_FATIGUE_PENALTY_MAX` | 0.75 | Penalización máxima por turno cumplido |

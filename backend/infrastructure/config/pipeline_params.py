@@ -108,6 +108,14 @@ class PipelineParams:
     rain_mm_threshold: float = 0.0
     min_rain_samples: int = 20
 
+    # Live connection adjustment (today only, every 15 min)
+    live_peak_hour_threshold: float = 0.20
+    live_connected_now_blend: float = 0.82
+    live_momentum_weight: float = 0.35
+    live_fatigue_penalty_max: float = 0.75
+    live_partial_shift_decay: float = 0.60
+    live_late_start_penalty: float = 0.45
+
     # Venezuelan weekday names (0=Sunday … 6=Saturday)
     weekday_names: tuple[str, ...] = (
         "Sunday", "Monday", "Tuesday", "Wednesday",

@@ -140,9 +140,11 @@ def prune_stale_forecast() -> int:
     conn = psycopg2.connect(_sync_dsn())
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM climate_forecast WHERE observed_at_utc < NOW()"
-            )
+            cur.execute(f"""
+                DELETE FROM climate_forecast
+                WHERE (observed_at_utc AT TIME ZONE '{CARACAS_TZ_NAME}') <
+                      date_trunc('hour', NOW() AT TIME ZONE '{CARACAS_TZ_NAME}')
+            """)
             deleted = cur.rowcount
             conn.commit()
         return deleted

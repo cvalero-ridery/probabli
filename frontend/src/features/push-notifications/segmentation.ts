@@ -1,4 +1,5 @@
 import type { DriverPrediction } from '../../types/prediction'
+import { getEffectiveHourProb } from '../../lib/effectiveProbability'
 import { formatHour12 } from '../../lib/formatHour'
 
 export type ShiftBlock = DriverPrediction['shift_block']
@@ -88,7 +89,7 @@ export function defaultSegmentFilters(date: string, hour: number): SegmentFilter
 }
 
 export function getHourProb(driver: DriverPrediction, hour: number): number {
-  return driver.hours.find(h => h.hour === hour)?.probability_connected ?? 0
+  return getEffectiveHourProb(driver, hour)
 }
 
 export function getPeakHour(driver: DriverPrediction): { hour: number; prob: number } {

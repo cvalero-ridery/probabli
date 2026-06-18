@@ -167,8 +167,10 @@ export function DashboardPage() {
           }
           sub={
             selectedRainHour?.max_rain_probability != null
-              ? `máx ${(selectedRainHour.max_rain_probability * 100).toFixed(0)}% · ${formatTargetHour(selectedHour)}`
-              : 'ciudad Caracas'
+              ? `máx ${(selectedRainHour.max_rain_probability * 100).toFixed(0)}% · ${formatTargetHour(selectedHour)} · Caracas`
+              : date === today
+                ? 'Caracas · ejecuta make climate-forecast'
+                : 'Caracas · sin pronóstico'
           }
           loading={climateLoading && !pipelineRunning}
         />

@@ -48,6 +48,7 @@ help:
 	@echo "    make pipeline-force    Run pipeline, skip cache"
 	@echo "    make climate-sync      Sync yesterday rain for all H3 hexagons"
 	@echo "    make climate-forecast  Sync 7-day rain forecast + rain-adjusted predictions"
+	@echo "    make live-adjust       Recompute live connection-adjusted predictions (today)"
 	@echo ""
 	@echo "  Dev"
 	@echo "    make shell-backend     Bash into backend container"
@@ -114,7 +115,10 @@ pipeline:
 
 pipeline-force:
 	docker compose exec backend python -m application.run_pipeline --force-refresh
-	@echo "Pipeline complete (cache skipped)."
+
+live-adjust:
+	docker compose exec backend python -m application.adjust_predictions_live
+	@echo "Live-adjusted predictions updated."
 
 sync-mongo-ids:
 	docker compose exec backend python -m application.sync_postgres --mongo-ids-only

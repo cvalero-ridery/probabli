@@ -59,4 +59,13 @@ if [[ -f backend/db/007_climate_forecast.sql ]]; then
     < backend/db/007_climate_forecast.sql
 fi
 
+if [[ -f backend/db/008_live_adjusted.sql ]]; then
+  echo "[init_pg] Applying 008_live_adjusted.sql..."
+  docker compose exec -T postgres psql \
+    -v ON_ERROR_STOP=1 \
+    -U "$PG_USER" \
+    -d "$PG_DB" \
+    < backend/db/008_live_adjusted.sql
+fi
+
 echo "[init_pg] PostgreSQL schema up to date."
