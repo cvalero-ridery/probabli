@@ -1,0 +1,212 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────
+#  prob-connect — Docker Compose
+#
+#  Services:
+#    backend   → FastAPI prediction API (port 8000)
+#    frontend  → React app served by nginx (port 5173)
+#    scheduler → Runs the prediction pipeline 3× per day
+#
+#  Data is persisted in ./data/ on the host (bind mount).
+#  Secrets are loaded from .env (never committed).
+# ─────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Backend: FastAPI ───────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: prob-connect-backend
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      DATA_DIR: /app/data
+      CACHE_DIR: /app/data/cache
+      DB_PATH: /app/data/db/predictions_history.db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - prob-connect-net
+
+  # ── Frontend: React + nginx ────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: prob-connect-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - prob-connect-net
+
+  # ── Scheduler: pipeline cron ───────────────────────────────
+  #  Runs the prediction pipeline 3 times per day:
+  #    06:00, 12:00, 18:00 (Venezuela time = UTC-4)
+  #  Uses the same image as backend — no extra deps.
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: prob-connect-scheduler
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    environment:
+      DATA_DIR: /app/data
+      CACHE_DIR: /app/data/cache
+      DB_PATH: /app/data/db/predictions_history.db
+    # Override CMD to run cron instead of uvicorn
+    command: >
+      sh -c "
+        last='';
+        while true; do
+          ts=\$$(date -u +%Y-%m-%dT%H:%M);
+          h=\$$(date -u +%H); m=\$$(date -u +%M);
+          if { [ \"\$$h\" = \"10\" ] || [ \"\$$h\" = \"16\" ] || [ \"\$$h\" = \"22\" ]; } && [ \"\$$m\" = \"00\" ] && [ \"\$$ts\" != \"\$$last\" ]; then
+            cd /app && python -m application.run_pipeline >> /app/data/pipeline.log 2>&1;
+            last=\$$ts;
+          fi;
+          sleep 30;
+        done
+      "
+    depends_on:
+      backend:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - prob-connect-net
+
+  # ── Climate sync: daily rain backfill for H3 hexagons ───────
+  #  Fetches yesterday's hourly rain from Open-Meteo for all
+  #  dim_climate_hexagons cells and upserts climate_historical.
+  #  Runs daily at 06:00 VET (10:00 UTC).
+  climate-sync:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: prob-connect-climate-sync
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://prob_connect:${POSTGRES_PASSWORD}@postgres:5432/prob_connect}
+    command: >
+      sh -c "
+        last_daily=''; last_hourly='';
+        while true; do
+          ts=\$$(date -u +%Y-%m-%dT%H:%M);
+          h=\$$(date -u +%H); m=\$$(date -u +%M);
+          if [ \"\$$h\" = \"10\" ] && [ \"\$$m\" = \"00\" ] && [ \"\$$ts\" != \"\$$last_daily\" ]; then
+            cd /app && python -m application.sync_climate_daily >> /app/data/climate-sync.log 2>&1;
+            last_daily=\$$ts;
+          fi;
+          if [ \"\$$m\" = \"05\" ] && [ \"\$$ts\" != \"\$$last_hourly\" ]; then
+            cd /app && python -m application.sync_climate_forecast >> /app/data/climate-forecast.log 2>&1;
+            last_hourly=\$$ts;
+          fi;
+          sleep 30;
+        done
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - prob-connect-net
+
+  # ── Tracker: MongoDB Change Stream → PostgreSQL ────────────
+  tracker:
+    build: ./tracker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql://prob_connect:${POSTGRES_PASSWORD}@postgres:5432/prob_connect}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-ridery}
+      MONGODB_COLLECTION: ${MONGODB_COLLECTION:-providers}
+      TRACKER_LOCATION_FLUSH_SECONDS: ${TRACKER_LOCATION_FLUSH_SECONDS:-30}
+      TRACKER_CONNECTION_FLUSH_SECONDS: ${TRACKER_CONNECTION_FLUSH_SECONDS:-300}
+      TRACKER_RESUME_TOKEN_FILE: /app/data/.resume_token_tracker.json
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./tracker/data:/app/data
+    networks:
+      - prob-connect-net
+
+  # ── Tracker reconcile: MongoDB validation every 5 min ──────
+  tracker-reconcile:
+    build: ./tracker
+    container_name: prob-connect-tracker-reconcile
+    restart: unless-stopped
+    command: python reconcile_main.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql://prob_connect:${POSTGRES_PASSWORD}@postgres:5432/prob_connect}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-ridery}
+      MONGODB_COLLECTION: ${MONGODB_COLLECTION:-providers}
+      TRACKER_RECONCILE_INTERVAL_SECONDS: ${TRACKER_RECONCILE_INTERVAL_SECONDS:-300}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks:
+      - prob-connect-net
+
+  # ── PostgreSQL 16 ─────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: prob-connect-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-prob_connect}
+      POSTGRES_USER: ${POSTGRES_USER:-prob_connect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data
+      - ./backend/db/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    ports:
+      - "5433:5432"
+    command: >
+      postgres
+        -c shared_buffers=256MB
+        -c work_mem=16MB
+        -c maintenance_work_mem=128MB
+        -c effective_cache_size=768MB
+        -c max_connections=100
+        -c checkpoint_completion_target=0.9
+        -c wal_buffers=8MB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-prob_connect} -d ${POSTGRES_DB:-prob_connect}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - prob-connect-net
+
+networks:
+  prob-connect-net:
+    driver: bridge

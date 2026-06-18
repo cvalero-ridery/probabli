@@ -1,0 +1,11 @@
+.env
+data/
+*.db
+venv/
+__pycache__/
+*.pyc
+*.pkl.gz
+.DS_Store
+*.log
+node_modules/
+frontend/dist/
