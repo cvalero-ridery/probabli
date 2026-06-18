@@ -14,16 +14,18 @@ from pymongo import MongoClient
 
 from src.config.settings import Settings
 from src.domain.entities.driver_event import DriverEvent
+from src.domain.is_trip import normalize_is_trip
 
 logger = logging.getLogger(__name__)
 
-_TRACKED_FIELDS = ["is_active", "is_approved", "is_available", "providerLocation"]
+_TRACKED_FIELDS = ["is_active", "is_approved", "is_available", "is_trip", "providerLocation"]
 _PROJECTION = {
     "unique_id": 1,
     "_id": 1,
     "is_active": 1,
     "is_approved": 1,
     "is_available": 1,
+    "is_trip": 1,
     "providerLocation": 1,
     "location_updated_time": 1,
     "city": 1,
@@ -112,6 +114,7 @@ def _doc_to_event(doc: dict, provider_id: int, captured_at: datetime) -> DriverE
         is_active=doc.get("is_active"),
         is_approved=doc.get("is_approved"),
         is_available=doc.get("is_available"),
+        is_trip=normalize_is_trip(doc.get("is_trip")),
         lat=lat,
         lng=lng,
         location_updated_time=location_updated_time,

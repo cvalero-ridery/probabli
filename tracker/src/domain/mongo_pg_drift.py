@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from src.domain.entities.driver_event import DriverEvent
+from src.domain.is_trip import trip_signature
 
 STATE_FIELDS = ("is_active", "is_approved", "is_available")
 _COORD_EPSILON = 1e-5
@@ -44,6 +45,9 @@ def differs_from_postgres(event: DriverEvent, pg_row: Optional[dict[str, Any]]) 
     for field in STATE_FIELDS:
         if event.__dict__.get(field) != pg_row.get(field):
             return True
+
+    if trip_signature(event.is_trip) != trip_signature(pg_row.get("is_trip")):
+        return True
 
     if _coords_differ(event.lat, event.lng, pg_row):
         return True

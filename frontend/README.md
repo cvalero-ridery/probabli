@@ -13,12 +13,12 @@ React + Vite + TypeScript dashboard for the prob-connect operations team. Runs o
 
 ## Live connection status
 
-Drivers on the map show a single operational status derived from MongoDB fields synced by the tracker (`is_active`, `is_approved`, `is_available`). Logic lives in `src/lib/driverConnectionStatus.ts`.
+Drivers on the map show a single operational status derived from MongoDB fields synced by the tracker (`is_active`, `is_approved`, `is_available`, `is_trip`). Logic lives in `src/lib/driverConnectionStatus.ts`.
 
 | Condition | Label | Pin color |
 |-----------|-------|-----------|
 | `is_active=1`, `is_approved=1`, `is_available=1` | Está esperando viaje | Green |
-| `is_active=1`, `is_approved=1`, `is_available=0` | Está en viaje | Blue |
+| `is_active=1`, `is_approved=1`, `is_available=0`, `is_trip` non-empty | Está en viaje | Blue |
 | `is_active=0` (or any other combo) | No está conectado | Gray |
 
 If GPS data is stale (>5 min), the pin is **red** regardless of status. Toggle filters on the map to show/hide each category (OR logic — any active filter includes matching drivers).

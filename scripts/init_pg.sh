@@ -68,4 +68,13 @@ if [[ -f backend/db/008_live_adjusted.sql ]]; then
     < backend/db/008_live_adjusted.sql
 fi
 
+if [[ -f backend/db/009_is_trip.sql ]]; then
+  echo "[init_pg] Applying 009_is_trip.sql..."
+  docker compose exec -T postgres psql \
+    -v ON_ERROR_STOP=1 \
+    -U "$PG_USER" \
+    -d "$PG_DB" \
+    < backend/db/009_is_trip.sql
+fi
+
 echo "[init_pg] PostgreSQL schema up to date."

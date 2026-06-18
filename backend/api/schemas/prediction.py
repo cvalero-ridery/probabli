@@ -94,6 +94,7 @@ class LiveDriverLocation(BaseModel):
     is_active: Optional[int] = None
     is_approved: Optional[int] = None
     is_available: Optional[int] = None
+    is_trip: Optional[list] = None
     location_updated_time: Optional[datetime] = None
     last_event_at: Optional[datetime] = None
     is_stale: Optional[bool] = None

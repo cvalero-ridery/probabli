@@ -21,11 +21,11 @@ Backend API  GET /api/connections/live  →  Frontend map (port 5173)
 
 ### Operational status (UI)
 
-| `is_active` | `is_approved` | `is_available` | Meaning |
-|-------------|---------------|----------------|---------|
-| 1 | 1 | 1 | Está esperando viaje |
-| 1 | 1 | 0 | Está en viaje |
-| 0 | * | * | No está conectado |
+| `is_active` | `is_approved` | `is_available` | `is_trip` | Meaning |
+|-------------|---------------|----------------|-----------|---------|
+| 1 | 1 | 1 | * | Está esperando viaje |
+| 1 | 1 | 0 | non-empty array | Está en viaje |
+| 0 | * | * | * | No está conectado |
 
 See `docs/DOMAIN.md` and `frontend/src/lib/driverConnectionStatus.ts`.
 
@@ -53,7 +53,7 @@ Disable with `TRACKER_BOOTSTRAP_ON_START=false`. The Change Stream still handles
 A separate worker (`tracker-reconcile`) runs every **5 minutes** (configurable via `TRACKER_RECONCILE_INTERVAL_SECONDS`). It:
 
 1. Queries MongoDB for the current document of every driver in `dim_drivers`
-2. Compares `is_active`, `is_approved`, `is_available`, GPS, and `location_updated_time` against `driver_location_current`
+2. Compares `is_active`, `is_approved`, `is_available`, `is_trip`, GPS, and `location_updated_time` against `driver_location_current`
 3. Updates PostgreSQL only when drift is detected (`source=reconciliation` in `driver_connections`)
 
 ```bash

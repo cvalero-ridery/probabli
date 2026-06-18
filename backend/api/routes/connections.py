@@ -63,6 +63,7 @@ async def get_live_drivers() -> LiveDriversResponse:
             is_active=r.get("is_active"),
             is_approved=r.get("is_approved"),
             is_available=r.get("is_available"),
+            is_trip=r.get("is_trip"),
             location_updated_time=r.get("location_updated_time"),
             last_event_at=r.get("last_event_at"),
             is_stale=r.get("is_stale"),

@@ -1,11 +1,11 @@
 /**
  * Driver connection status — derived from MongoDB provider fields synced by the tracker.
  *
- * | is_active | is_approved | is_available | Meaning              | Map pin |
- * |-----------|-------------|--------------|----------------------|---------|
- * | 1         | 1           | 1            | Está esperando viaje | Green   |
- * | 1         | 1           | 0            | Está en viaje        | Blue    |
- * | 0         | *           | *            | No está conectado    | Gray    |
+ * | is_active | is_approved | is_available | is_trip        | Meaning              | Map pin |
+ * |-----------|-------------|--------------|----------------|----------------------|---------|
+ * | 1         | 1           | 1            | *              | Está esperando viaje | Green   |
+ * | 1         | 1           | 0            | non-empty []   | Está en viaje        | Blue    |
+ * | 0         | *           | *            | *              | No está conectado    | Gray    |
  *
  * Any other combination (e.g. active but not approved) is treated as disconnected.
  * Stale GPS (>5 min without events) is shown as a **red** pin, independent of business status.
@@ -29,7 +29,12 @@ export interface DriverStateFields {
   is_active?: number
   is_approved?: number
   is_available?: number
+  is_trip?: unknown
   is_stale?: boolean
+}
+
+export function hasActiveTrip(is_trip: unknown): boolean {
+  return Array.isArray(is_trip) && is_trip.length > 0
 }
 
 export const DRIVER_CONNECTION_STATUS = {
@@ -77,7 +82,11 @@ export function getDriverConnectionStatus(
   if (driver.is_approved === 1 && driver.is_available === 1) {
     return 'waiting_trip'
   }
-  if (driver.is_approved === 1 && driver.is_available === 0) {
+  if (
+    driver.is_approved === 1 &&
+    driver.is_available === 0 &&
+    hasActiveTrip(driver.is_trip)
+  ) {
     return 'on_trip'
   }
   return 'disconnected'

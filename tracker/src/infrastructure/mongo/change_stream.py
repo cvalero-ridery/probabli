@@ -3,7 +3,7 @@ change_stream.py — MongoDB Change Stream adapter for live tracking.
 
 Key differences from ridery-apolo's adapter:
 - Filters by provider_id existing in dim_drivers (not is_approved)
-- Tracks is_active, is_approved, is_available, providerLocation
+- Tracks is_active, is_approved, is_available, is_trip, providerLocation
 - Delegates to TrackerUseCase instead of CSV storage
 - Loads known provider_ids from PostgreSQL on startup
 """
@@ -22,13 +22,14 @@ from pymongo.errors import PyMongoError
 from src.application.tracker_use_case import TrackerUseCase
 from src.config.settings import Settings
 from src.domain.entities.driver_event import DriverEvent
+from src.domain.is_trip import normalize_is_trip
 from src.infrastructure.repositories.resume_token import ResumeTokenRepository
 
 logger = logging.getLogger(__name__)
 
 # Fields we care about
 TRACKED_FIELDS = frozenset([
-    "is_active", "is_approved", "is_available", "providerLocation"
+    "is_active", "is_approved", "is_available", "is_trip", "providerLocation"
 ])
 
 # MongoDB aggregation pipeline — server-side filter to reduce network traffic
@@ -40,6 +41,7 @@ PIPELINE = [
                 {"updateDescription.updatedFields.is_active": {"$exists": True}},
                 {"updateDescription.updatedFields.is_approved": {"$exists": True}},
                 {"updateDescription.updatedFields.is_available": {"$exists": True}},
+                {"updateDescription.updatedFields.is_trip": {"$exists": True}},
                 {"updateDescription.updatedFields.providerLocation": {"$exists": True}},
                 {"updateDescription.updatedFields.providerLocation.0": {"$exists": True}},
                 {"updateDescription.updatedFields.providerLocation.1": {"$exists": True}},
@@ -259,6 +261,7 @@ class MongoChangeStreamAdapter:
             is_active=full_doc.get("is_active"),
             is_approved=full_doc.get("is_approved"),
             is_available=full_doc.get("is_available"),
+            is_trip=normalize_is_trip(full_doc.get("is_trip")),
             lat=lat,
             lng=lng,
             location_updated_time=location_updated_time,

@@ -7,7 +7,7 @@ The entity is intentionally free of any infrastructure dependencies.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 
 @dataclass
@@ -38,6 +38,8 @@ class DriverEvent:
         Current value of is_approved (0 or 1). None if not in snapshot.
     is_available:
         Current value of is_available (0 or 1). None if not in snapshot.
+    is_trip:
+        Current value of is_trip (array). None if not in snapshot.
     lat:
         Current latitude from providerLocation[0]. None if not present.
     lng:
@@ -62,6 +64,7 @@ class DriverEvent:
     is_active: Optional[int]
     is_approved: Optional[int]
     is_available: Optional[int]
+    is_trip: Optional[List[Any]]
     lat: Optional[float]
     lng: Optional[float]
     location_updated_time: Optional[datetime]

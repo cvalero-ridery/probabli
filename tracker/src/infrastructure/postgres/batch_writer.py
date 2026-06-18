@@ -20,11 +20,19 @@ import psycopg2
 import psycopg2.extras
 
 from src.domain.entities.driver_event import DriverEvent
+from src.domain.is_trip import normalize_is_trip
 
 logger = logging.getLogger(__name__)
 
 # State fields that get their own row in driver_state_changes
 STATE_FIELDS = {"is_active", "is_approved", "is_available"}
+
+
+def _is_trip_param(value):
+    normalized = normalize_is_trip(value)
+    if normalized is None:
+        return None
+    return psycopg2.extras.Json(normalized)
 
 
 class PostgreSQLBatchWriter:
@@ -61,6 +69,7 @@ class PostgreSQLBatchWriter:
                         is_active,
                         is_approved,
                         is_available,
+                        is_trip,
                         location_updated_time,
                         last_event_at
                     FROM driver_location_current
@@ -93,6 +102,7 @@ class PostgreSQLBatchWriter:
                 "is_active": e.is_active,
                 "is_approved": e.is_approved,
                 "is_available": e.is_available,
+                "is_trip": _is_trip_param(e.is_trip),
                 "location_updated_time": e.location_updated_time,
                 "last_event_at": e.event_captured_at,
             })
@@ -106,11 +116,11 @@ class PostgreSQLBatchWriter:
                 psycopg2.extras.execute_batch(cur, """
                     INSERT INTO driver_location_current
                         (provider_id, mongo_id, lat, lng,
-                         is_active, is_approved, is_available,
+                         is_active, is_approved, is_available, is_trip,
                          location_updated_time, last_event_at, updated_at)
                     VALUES
                         (%(provider_id)s, %(mongo_id)s, %(lat)s, %(lng)s,
-                         %(is_active)s, %(is_approved)s, %(is_available)s,
+                         %(is_active)s, %(is_approved)s, %(is_available)s, %(is_trip)s,
                          %(location_updated_time)s, %(last_event_at)s, NOW())
                     ON CONFLICT (provider_id) DO UPDATE SET
                         mongo_id              = EXCLUDED.mongo_id,
@@ -119,6 +129,7 @@ class PostgreSQLBatchWriter:
                         is_active             = COALESCE(EXCLUDED.is_active, driver_location_current.is_active),
                         is_approved           = COALESCE(EXCLUDED.is_approved, driver_location_current.is_approved),
                         is_available          = COALESCE(EXCLUDED.is_available, driver_location_current.is_available),
+                        is_trip               = COALESCE(EXCLUDED.is_trip, driver_location_current.is_trip),
                         location_updated_time = COALESCE(EXCLUDED.location_updated_time, driver_location_current.location_updated_time),
                         last_event_at         = EXCLUDED.last_event_at,
                         updated_at            = NOW()
@@ -192,6 +203,7 @@ class PostgreSQLBatchWriter:
                 "is_active": e.is_active,
                 "is_approved": e.is_approved,
                 "is_available": e.is_available,
+                "is_trip": _is_trip_param(e.is_trip),
                 "location_updated_time": e.location_updated_time,
                 "last_event_at": e.event_captured_at,
             })
@@ -207,11 +219,11 @@ class PostgreSQLBatchWriter:
                 psycopg2.extras.execute_batch(cur, """
                     INSERT INTO driver_location_current
                         (provider_id, mongo_id, lat, lng,
-                         is_active, is_approved, is_available,
+                         is_active, is_approved, is_available, is_trip,
                          location_updated_time, last_event_at, updated_at)
                     VALUES
                         (%(provider_id)s, %(mongo_id)s, %(lat)s, %(lng)s,
-                         %(is_active)s, %(is_approved)s, %(is_available)s,
+                         %(is_active)s, %(is_approved)s, %(is_available)s, %(is_trip)s,
                          %(location_updated_time)s, %(last_event_at)s, NOW())
                     ON CONFLICT (provider_id) DO UPDATE SET
                         mongo_id              = EXCLUDED.mongo_id,
@@ -220,6 +232,7 @@ class PostgreSQLBatchWriter:
                         is_active             = COALESCE(EXCLUDED.is_active, driver_location_current.is_active),
                         is_approved           = COALESCE(EXCLUDED.is_approved, driver_location_current.is_approved),
                         is_available          = COALESCE(EXCLUDED.is_available, driver_location_current.is_available),
+                        is_trip               = COALESCE(EXCLUDED.is_trip, driver_location_current.is_trip),
                         location_updated_time = COALESCE(EXCLUDED.location_updated_time, driver_location_current.location_updated_time),
                         last_event_at         = EXCLUDED.last_event_at,
                         updated_at            = NOW()

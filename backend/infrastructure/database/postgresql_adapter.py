@@ -541,6 +541,7 @@ async def get_live_drivers(pool: asyncpg.Pool) -> list[dict[str, Any]]:
             is_active,
             is_approved,
             is_available,
+            is_trip,
             location_updated_time,
             last_event_at,
             is_stale

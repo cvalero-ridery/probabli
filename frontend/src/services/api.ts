@@ -22,6 +22,7 @@ export interface LiveDriverLocation {
   is_active?: number
   is_approved?: number
   is_available?: number
+  is_trip?: unknown[]
   location_updated_time?: string
   last_event_at?: string
   is_stale?: boolean

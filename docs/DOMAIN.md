@@ -223,11 +223,11 @@ A slot is classified as **rainy** when the city-wide average `rain` exceeds `rai
 
 The tracker syncs three boolean fields from MongoDB `providers` into PostgreSQL (`driver_location_current`). The frontend and operations team derive a single **operational status** from them:
 
-| `is_active` | `is_approved` | `is_available` | Status | Map pin |
-|---|---|---|---|---|
-| 1 | 1 | 1 | **Está esperando viaje** — connected, approved, free to accept a trip | Green |
-| 1 | 1 | 0 | **Está en viaje** — connected, approved, currently on a trip | Blue |
-| 0 | * | * | **No está conectado** — driver is offline | Gray |
+| `is_active` | `is_approved` | `is_available` | `is_trip` | Status | Map pin |
+|---|---|---|---|---|---|
+| 1 | 1 | 1 | * | **Está esperando viaje** — connected, approved, free to accept a trip | Green |
+| 1 | 1 | 0 | non-empty array | **Está en viaje** — connected, approved, currently on a trip | Blue |
+| 0 | * | * | * | **No está conectado** — driver is offline | Gray |
 
 Any other combination (e.g. `is_active=1` but `is_approved=0`) is treated as disconnected.
 
