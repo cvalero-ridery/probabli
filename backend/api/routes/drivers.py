@@ -40,3 +40,10 @@ async def list_drivers(
             )
         )
     return items
+
+
+@router.get("/cities", response_model=list[str])
+async def list_cities() -> list[str]:
+    """Return distinct city names known for drivers."""
+    pool = get_pool()
+    return await db.get_distinct_cities(pool)

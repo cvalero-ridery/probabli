@@ -52,3 +52,11 @@ export function useDrivers(date?: string) {
     staleTime: 5 * 60 * 1000,
   })
 }
+
+export function useDriverCities() {
+  return useQuery({
+    queryKey: ['driver-cities'],
+    queryFn: () => api.getDriverCities(),
+    staleTime: 5 * 60 * 1000,
+  })
+}

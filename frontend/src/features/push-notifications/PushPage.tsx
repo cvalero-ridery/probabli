@@ -15,6 +15,7 @@ import {
   activeFilterLabels,
   countSendable,
   formatTargetHour,
+  getUniqueCities,
   SHIFT_OPTIONS,
   STATUS_OPTIONS,
 } from './segmentation'
@@ -45,6 +46,8 @@ export function PushPage() {
 
   const { data, isLoading, isError } = usePredictions(filters.date, 0)
   const allDrivers = data?.drivers ?? []
+
+  const cityOptions = useMemo(() => getUniqueCities(allDrivers), [allDrivers])
 
   const targetDrivers = useMemo(
     () => segmentDrivers(allDrivers, filters),
@@ -112,6 +115,7 @@ export function PushPage() {
         sendable={sendableCount}
         isLoading={isLoading}
         isError={isError}
+        cityOptions={cityOptions}
       />
 
       <Card>

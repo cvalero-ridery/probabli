@@ -11,6 +11,7 @@ import {
   SHIFT_OPTIONS,
   STATUS_OPTIONS,
   STUDY_FILTER_OPTIONS,
+  formatCityLabel,
   presetsForGoal,
   applyProbPreset,
   applyCampaignGoal,
@@ -51,6 +52,38 @@ function toggleInList<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter(v => v !== value) : [...list, value]
 }
 
+function CitySelect({
+  filters,
+  onChange,
+  cityOptions,
+}: {
+  filters: SegmentFilters
+  onChange: (filters: SegmentFilters) => void
+  cityOptions: string[]
+}) {
+  return (
+    <div>
+      <p className="text-xs font-medium text-muted-foreground mb-1.5">Ciudad</p>
+      <Select
+        value={filters.cities.length === 1 ? filters.cities[0] : ''}
+        onChange={e => {
+          const v = e.target.value
+          onChange({ ...filters, cities: v ? [v] : [] })
+        }}
+        className="h-8 text-xs"
+      >
+        <option value="">Todas las ciudades</option>
+        {cityOptions.map(city => (
+          <option key={city} value={city}>{formatCityLabel(city)}</option>
+        ))}
+      </Select>
+      {cityOptions.length === 0 && (
+        <p className="text-[10px] text-muted-foreground mt-1">Sin ciudades en los datos cargados</p>
+      )}
+    </div>
+  )
+}
+
 export interface DriverFilterFormProps {
   filters: SegmentFilters
   onChange: (filters: SegmentFilters) => void
@@ -58,6 +91,7 @@ export interface DriverFilterFormProps {
   /** push: fecha/hora editables; dashboard: hora viene del gráfico */
   variant?: 'push' | 'dashboard'
   chartHour?: number
+  cityOptions?: string[]
 }
 
 export function DriverFilterForm({
@@ -66,47 +100,51 @@ export function DriverFilterForm({
   onReset,
   variant = 'push',
   chartHour,
+  cityOptions = [],
 }: DriverFilterFormProps) {
   const labels = activeFilterLabels(filters)
   const probPresets = presetsForGoal(filters.campaignGoal)
   const isReactivate = filters.campaignGoal === 'reactivate'
   const setPreset = (preset: ProbPreset) => onChange(applyProbPreset(filters, preset))
+  const isDashboard = variant === 'dashboard'
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="text-xs font-medium text-muted-foreground mb-2">Objetivo</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onChange(applyCampaignGoal(filters, 'reactivate'))}
-            className={cn(
-              'rounded-lg border p-2.5 text-left transition-colors',
-              isReactivate ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30',
-            )}
-          >
-            <div className="flex items-center gap-2 text-xs font-medium">
-              <UserX className="w-3.5 h-3.5 text-amber-400" />
-              Baja prob.
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Reactivar conductores</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChange(applyCampaignGoal(filters, 'high_connectivity'))}
-            className={cn(
-              'rounded-lg border p-2.5 text-left transition-colors',
-              !isReactivate ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30',
-            )}
-          >
-            <div className="flex items-center gap-2 text-xs font-medium">
-              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-              Alta prob.
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Alta conectividad</p>
-          </button>
+      {!isDashboard && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground mb-2">Objetivo</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onChange(applyCampaignGoal(filters, 'reactivate'))}
+              className={cn(
+                'rounded-lg border p-2.5 text-left transition-colors',
+                isReactivate ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30',
+              )}
+            >
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <UserX className="w-3.5 h-3.5 text-amber-400" />
+                Baja prob.
+              </div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">Reactivar conductores</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange(applyCampaignGoal(filters, 'high_connectivity'))}
+              className={cn(
+                'rounded-lg border p-2.5 text-left transition-colors',
+                !isReactivate ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30',
+              )}
+            >
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Alta prob.
+              </div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">Alta conectividad</p>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {variant === 'push' ? (
         <div>
@@ -143,54 +181,60 @@ export function DriverFilterForm({
         </div>
       )}
 
-      <div>
-        <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
-          <SlidersHorizontal className="w-3 h-3" />
-          Probabilidad — {probRangeLabel(filters)}
-        </p>
-        <div className="flex flex-wrap gap-1.5 mb-2">
-          {probPresets.map(p => (
-            <ToggleChip
-              key={p.value}
-              active={filters.probPreset === p.value}
-              onClick={() => setPreset(p.value)}
-              label={p.label}
-            />
-          ))}
-        </div>
-        {filters.probPreset === 'custom' && (
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="text-xs text-muted-foreground mb-1 block">
-                {isReactivate ? 'Mín. (suelo)' : 'Mín.'}
-              </label>
-              <Input
-                type="number"
-                min={0}
-                max={1}
-                step={0.05}
-                value={filters.minProb}
-                onChange={e => onChange({ ...filters, probPreset: 'custom', minProb: Number(e.target.value) })}
-                className="h-8 text-xs"
+      {isDashboard && (
+        <CitySelect filters={filters} onChange={onChange} cityOptions={cityOptions} />
+      )}
+
+      {!isDashboard && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+            <SlidersHorizontal className="w-3 h-3" />
+            Probabilidad — {probRangeLabel(filters)}
+          </p>
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {probPresets.map(p => (
+              <ToggleChip
+                key={p.value}
+                active={filters.probPreset === p.value}
+                onClick={() => setPreset(p.value)}
+                label={p.label}
               />
-            </div>
-            <div>
-              <label className="text-xs text-muted-foreground mb-1 block">
-                {isReactivate ? 'Máx. (techo)' : 'Máx.'}
-              </label>
-              <Input
-                type="number"
-                min={0}
-                max={1}
-                step={0.05}
-                value={filters.maxProb}
-                onChange={e => onChange({ ...filters, probPreset: 'custom', maxProb: Number(e.target.value) })}
-                className="h-8 text-xs"
-              />
-            </div>
+            ))}
           </div>
-        )}
-      </div>
+          {filters.probPreset === 'custom' && (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">
+                  {isReactivate ? 'Mín. (suelo)' : 'Mín.'}
+                </label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={filters.minProb}
+                  onChange={e => onChange({ ...filters, probPreset: 'custom', minProb: Number(e.target.value) })}
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">
+                  {isReactivate ? 'Máx. (techo)' : 'Máx.'}
+                </label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={filters.maxProb}
+                  onChange={e => onChange({ ...filters, probPreset: 'custom', maxProb: Number(e.target.value) })}
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-medium text-muted-foreground mb-1.5">Turno habitual</p>
@@ -227,6 +271,30 @@ export function DriverFilterForm({
           ))}
         </div>
       </div>
+
+      {!isDashboard && cityOptions.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground mb-1.5">Ciudad</p>
+          <div className="flex flex-wrap gap-1.5">
+            {cityOptions.map(city => (
+              <ToggleChip
+                key={city}
+                active={filters.cities.some(c => c.toLowerCase() === city.toLowerCase())}
+                onClick={() => {
+                  const isActive = filters.cities.some(c => c.toLowerCase() === city.toLowerCase())
+                  onChange({
+                    ...filters,
+                    cities: isActive
+                      ? filters.cities.filter(c => c.toLowerCase() !== city.toLowerCase())
+                      : [...filters.cities, city],
+                  })
+                }}
+                label={formatCityLabel(city)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-medium text-muted-foreground mb-1.5">En estudio</p>

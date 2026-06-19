@@ -21,6 +21,7 @@ interface Props {
   sendable: number
   isLoading: boolean
   isError?: boolean
+  cityOptions?: string[]
 }
 
 export function SegmentationPanel({
@@ -31,6 +32,7 @@ export function SegmentationPanel({
   sendable,
   isLoading,
   isError,
+  cityOptions = [],
 }: Props) {
   const today = new Date().toISOString().split('T')[0]
   const defaults = defaultSegmentFilters(today, new Date().getHours())
@@ -56,6 +58,7 @@ export function SegmentationPanel({
           onChange={onChange}
           onReset={() => onChange(defaults)}
           variant="push"
+          cityOptions={cityOptions}
         />
 
         <div className="flex flex-wrap items-center gap-2">

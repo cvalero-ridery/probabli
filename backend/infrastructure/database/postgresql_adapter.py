@@ -111,6 +111,18 @@ async def get_predictions(
     return [dict(r) for r in rows]
 
 
+async def get_distinct_cities(pool: asyncpg.Pool) -> list[str]:
+    """Return distinct non-empty city names from dim_drivers."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT DISTINCT TRIM(city) AS city
+            FROM dim_drivers
+            WHERE city IS NOT NULL AND TRIM(city) <> ''
+            ORDER BY city
+        """)
+    return [str(r["city"]) for r in rows]
+
+
 async def get_fleet_summary(
     pool: asyncpg.Pool,
     forecast_date: str,

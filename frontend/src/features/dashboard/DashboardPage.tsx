@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Users, TrendingUp, Radio, Search, ChevronRight, RefreshCw, Loader2, Filter, CloudRain } from 'lucide-react'
-import { useSummary, usePredictions } from '../../hooks/usePredictions'
+import { useSummary, usePredictions, useDriverCities } from '../../hooks/usePredictions'
 import { useClimateSummary } from '../../hooks/useClimate'
 import { useLiveDrivers } from '../../hooks/useLiveDrivers'
 import { useHourlyConnectionActuals } from '../../hooks/useHourlyConnectionActuals'
@@ -16,6 +16,9 @@ import {
   segmentDrivers,
   getHourProb,
   formatTargetHour,
+  getUniqueCities,
+  formatCityLabel,
+  normalizeCity,
 } from '../push-notifications/segmentation'
 import { formatHour12 } from '../../lib/formatHour'
 import { cn } from '../../lib/utils'
@@ -43,7 +46,7 @@ const STATUS_CONFIG: Record<string, { label: string; variant: 'success' | 'warni
 
 function formatCity(city?: string): string {
   if (!city?.trim()) return '—'
-  return city.trim().replace(/\b\w/g, (c) => c.toUpperCase())
+  return formatCityLabel(city)
 }
 
 export function DashboardPage() {
@@ -59,6 +62,7 @@ export function DashboardPage() {
   const { data: summary, isLoading: summaryLoading } = useSummary(date)
   const { data: climateSummary, isLoading: climateLoading } = useClimateSummary(date)
   const { data: predictions, isLoading: driversLoading } = usePredictions(date, 0)
+  const { data: apiCities } = useDriverCities()
   const { data: liveData } = useLiveDrivers()
   const liveDrivers = liveData?.drivers
   const { data: hourlyActuals, isLoading: actualsLoading } = useHourlyConnectionActuals(date)
@@ -83,6 +87,16 @@ export function DashboardPage() {
   }, [hourlyActuals, date, today])
 
   const selectedHourActualCount = connectedAtSelectedHour.size
+
+  const cityOptions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const city of [...(apiCities ?? []), ...getUniqueCities(drivers)]) {
+      const key = normalizeCity(city)
+      if (!key) continue
+      if (!seen.has(key)) seen.set(key, city.trim())
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, 'es'))
+  }, [drivers, apiCities])
 
   const filteredDrivers = useMemo(() => {
     let segmented = segmentDrivers(drivers, { ...segmentFilters, targetHour: selectedHour })
@@ -240,6 +254,7 @@ export function DashboardPage() {
                 matched={filteredDrivers.length}
                 total={totalDrivers}
                 chartHour={selectedHour}
+                cityOptions={cityOptions}
                 open={filtersOpen}
                 onOpenChange={setFiltersOpen}
               />

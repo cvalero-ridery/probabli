@@ -100,6 +100,7 @@ export const api = {
     if (date) params.set('date', date)
     return apiFetch<DriverListItem[]>(`/api/drivers?${params}`)
   },
+  getDriverCities: () => apiFetch<string[]>('/api/drivers/cities'),
   sendPush: (payload: PushRequest) =>
     apiFetch<{ sent: number; braze_status: number; message: string }>('/api/push', {
       method: 'POST',

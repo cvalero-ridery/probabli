@@ -24,11 +24,31 @@ export interface SegmentFilters {
   maxProb: number
   shiftBlocks: ShiftBlock[]
   activityStatuses: ActivityStatus[]
+  cities: string[]
   requireMongoId: boolean
   peakHourMatch: boolean
   minActiveHours: number
   minActiveHourProb: number
   studyFilter: StudyFilter
+}
+
+export function normalizeCity(city: string | undefined | null): string {
+  return (city ?? '').trim().toLowerCase()
+}
+
+export function formatCityLabel(city: string): string {
+  return city.trim().replace(/\b\w/g, c => c.toUpperCase())
+}
+
+export function getUniqueCities(drivers: DriverPrediction[]): string[] {
+  const seen = new Map<string, string>()
+  for (const d of drivers) {
+    const raw = d.city?.trim()
+    if (!raw) continue
+    const key = normalizeCity(raw)
+    if (!seen.has(key)) seen.set(key, raw)
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'es'))
 }
 
 export const STUDY_FILTER_OPTIONS: { value: StudyFilter; label: string }[] = [
@@ -80,6 +100,7 @@ export function defaultSegmentFilters(date: string, hour: number): SegmentFilter
     maxProb: 0.3,
     shiftBlocks: [],
     activityStatuses: ['active', 'drifting', 'inactive'],
+    cities: [],
     requireMongoId: false,
     peakHourMatch: false,
     minActiveHours: 0,
@@ -113,6 +134,10 @@ export function segmentDrivers(drivers: DriverPrediction[], filters: SegmentFilt
     if (prob < minProb || prob > maxProb) return false
     if (filters.shiftBlocks.length > 0 && !filters.shiftBlocks.includes(driver.shift_block)) return false
     if (filters.activityStatuses.length > 0 && !filters.activityStatuses.includes(driver.activity_status)) return false
+    if (filters.cities.length > 0) {
+      const driverCity = normalizeCity(driver.city)
+      if (!filters.cities.some(c => normalizeCity(c) === driverCity)) return false
+    }
     if (filters.requireMongoId && !driver.mongo_id?.trim()) return false
     if (filters.peakHourMatch && getPeakHour(driver).hour !== filters.targetHour) return false
     if (filters.minActiveHours > 0 && countHoursAbove(driver, filters.minActiveHourProb) < filters.minActiveHours) {
@@ -169,6 +194,10 @@ export function activeFilterLabels(filters: SegmentFilters): string[] {
     labels.push(`Estado: ${names.join(', ')}`)
   }
 
+  if (filters.cities.length > 0) {
+    labels.push(`Ciudad: ${filters.cities.map(formatCityLabel).join(', ')}`)
+  }
+
   if (filters.requireMongoId) labels.push('Solo con mongo_id')
   if (filters.peakHourMatch) labels.push('Hora pico = objetivo')
   if (filters.minActiveHours > 0) {
@@ -209,6 +238,7 @@ export function defaultDashboardFilters(hour: number): SegmentFilters {
     maxProb: 1,
     shiftBlocks: [],
     activityStatuses: ['active', 'drifting', 'inactive'],
+    cities: [],
     requireMongoId: false,
     peakHourMatch: false,
     minActiveHours: 0,
@@ -230,6 +260,7 @@ export function countActiveSegmentFilters(filters: SegmentFilters, hour: number)
   }
   if (filters.shiftBlocks.length > 0) n += 1
   if (filters.activityStatuses.length !== d.activityStatuses.length) n += 1
+  if (filters.cities.length > 0) n += 1
   if (filters.requireMongoId) n += 1
   if (filters.peakHourMatch) n += 1
   if (filters.minActiveHours > 0) n += 1

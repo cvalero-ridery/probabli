@@ -14,6 +14,7 @@ interface Props {
   matched: number
   total: number
   chartHour: number
+  cityOptions?: string[]
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -25,6 +26,7 @@ export function DriverFilterMenu({
   matched,
   total,
   chartHour,
+  cityOptions,
   open,
   onOpenChange,
 }: Props) {
@@ -72,6 +74,7 @@ export function DriverFilterMenu({
               onReset={onReset}
               variant="dashboard"
               chartHour={chartHour}
+              cityOptions={cityOptions}
             />
           </div>
         </div>
