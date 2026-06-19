@@ -22,7 +22,15 @@ from infrastructure.climate.climate_repository import (
     prune_stale_forecast,
     latest_forecast_fetched_at,
 )
+from infrastructure.config.pipeline_params import DEFAULT_PARAMS
 from infrastructure.database.postgresql_adapter import recompute_rain_adjusted_sync
+
+
+def _rain_effect_params() -> tuple[float, float]:
+    """Load rain intensity ramp thresholds from env or pipeline defaults."""
+    min_mm = float(os.environ.get("RAIN_EFFECT_MIN_MM", str(DEFAULT_PARAMS.rain_effect_min_mm)))
+    full_mm = float(os.environ.get("RAIN_EFFECT_FULL_MM", str(DEFAULT_PARAMS.rain_effect_full_mm)))
+    return min_mm, full_mm
 
 
 def sync_climate_forecast(
@@ -64,7 +72,8 @@ def sync_climate_forecast(
 
     adjusted = 0
     if not skip_recompute:
-        adjusted = recompute_rain_adjusted_sync()
+        min_mm, full_mm = _rain_effect_params()
+        adjusted = recompute_rain_adjusted_sync(min_mm=min_mm, full_mm=full_mm)
 
     fetched_at = latest_forecast_fetched_at()
 

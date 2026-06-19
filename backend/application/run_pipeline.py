@@ -319,7 +319,10 @@ def run_pipeline(
         print("  [OK] PostgreSQL sync complete")
         try:
             from infrastructure.database.postgresql_adapter import recompute_rain_adjusted_sync
-            adjusted = recompute_rain_adjusted_sync()
+            adjusted = recompute_rain_adjusted_sync(
+                min_mm=params.rain_effect_min_mm,
+                full_mm=params.rain_effect_full_mm,
+            )
             print(f"  [OK] Rain-adjusted predictions updated ({adjusted:,} rows)")
         except Exception as exc:
             print(f"  [WARN] Rain-adjusted recompute failed: {exc}")

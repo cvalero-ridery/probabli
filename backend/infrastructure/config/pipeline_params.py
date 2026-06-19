@@ -105,8 +105,12 @@ class PipelineParams:
     # Rain sensitivity (Caracas only)
     # rain_mm_threshold: any hour with citywide avg rain > this is "rainy"
     # min_rain_samples: minimum rainy (and dry) slots required to compute sensitivity
-    rain_mm_threshold: float = 0.0
+    # rain_effect_min_mm: below this forecast mm/h, rain adjustment has zero weight
+    # rain_effect_full_mm: at or above this mm/h, rain adjustment reaches full weight
+    rain_mm_threshold: float = 0.2
     min_rain_samples: int = 20
+    rain_effect_min_mm: float = 0.2
+    rain_effect_full_mm: float = 2.5
 
     # Live connection adjustment (today only, every 15 min)
     live_peak_hour_threshold: float = 0.20

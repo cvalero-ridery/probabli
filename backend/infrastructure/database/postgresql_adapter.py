@@ -890,21 +890,29 @@ def fetch_caracas_hourly_rain_sync(
     return result
 
 
-def recompute_rain_adjusted_sync() -> int:
+def recompute_rain_adjusted_sync(
+    min_mm: float = 0.2,
+    full_mm: float = 2.5,
+) -> int:
     """Recompute probability_rain_adjusted from climate_forecast + rain_sensitivity.
 
-    Citywide hourly precipitation probability is averaged across Caracas H3
-    cells, mapped to Caracas local (date, hour), then folded into predictions:
+    Citywide hourly rain (mm) is averaged across Caracas H3 cells, mapped to
+    Caracas local (date, hour), then folded into predictions via a linear ramp:
 
+        intensity = clamp01((avg_mm - min_mm) / (full_mm - min_mm))
         probability_rain_adjusted = clamp01(
-            probability_connected + rain_sensitivity * avg_pop
+            probability_connected + rain_sensitivity * intensity
         )
 
+    High precipitation probability with 0 mm (cloudy only) yields intensity 0.
     Drivers without rain_sensitivity get probability_rain_adjusted =
     probability_connected.
 
     Returns the number of rows updated.
     """
+    if full_mm <= min_mm:
+        raise ValueError(f"full_mm ({full_mm}) must be greater than min_mm ({min_mm})")
+
     conn = psycopg2.connect(_sync_dsn())
     try:
         with conn.cursor() as cur:
@@ -912,14 +920,15 @@ def recompute_rain_adjusted_sync() -> int:
                 ALTER TABLE predictions_current
                 ADD COLUMN IF NOT EXISTS probability_rain_adjusted REAL
             """)
-            cur.execute(f"""
+            cur.execute(
+                f"""
                 WITH hour_rain AS (
                     SELECT
                         (cf.observed_at_utc AT TIME ZONE '{CARACAS_TZ_NAME}')::date
                             AS local_date,
                         EXTRACT(HOUR FROM cf.observed_at_utc
                             AT TIME ZONE '{CARACAS_TZ_NAME}')::int AS local_hour,
-                        AVG(cf.precipitation_probability) AS avg_pop
+                        AVG(cf.rain) AS avg_mm
                     FROM climate_forecast cf
                     JOIN dim_climate_hexagons hex ON hex.h3_index = cf.h3_index
                     WHERE hex.city = 'caracas'
@@ -933,7 +942,7 @@ def recompute_rain_adjusted_sync() -> int:
                         pc.probability_connected,
                         d.city,
                         d.rain_sensitivity,
-                        hr.avg_pop
+                        hr.avg_mm
                     FROM predictions_current pc
                     JOIN dim_drivers d ON d.provider_id = pc.provider_id
                     LEFT JOIN hour_rain hr
@@ -944,9 +953,12 @@ def recompute_rain_adjusted_sync() -> int:
                 SET probability_rain_adjusted = CASE
                     WHEN j.city = 'caracas'
                          AND j.rain_sensitivity IS NOT NULL
-                         AND j.avg_pop IS NOT NULL
+                         AND j.avg_mm IS NOT NULL
                     THEN LEAST(1.0, GREATEST(0.0,
-                        j.probability_connected + j.rain_sensitivity * j.avg_pop
+                        j.probability_connected + j.rain_sensitivity * GREATEST(
+                            0.0,
+                            LEAST(1.0, (j.avg_mm - %s) / (%s - %s))
+                        )
                     ))
                     ELSE j.probability_connected
                 END
@@ -954,7 +966,9 @@ def recompute_rain_adjusted_sync() -> int:
                 WHERE pc.provider_id = j.provider_id
                   AND pc.forecast_date = j.forecast_date
                   AND pc.hour_of_day = j.hour_of_day
-            """)
+                """,
+                (min_mm, full_mm, min_mm),
+            )
             updated = cur.rowcount
             conn.commit()
         return updated
