@@ -20,11 +20,12 @@ export interface BuildHourlyConnectionOptions {
 }
 
 const SOURCE_RANK: Record<string, number> = {
-  change_stream: 1,
-  hourly_snapshot: 2,
-  reconciliation: 3,
-  bootstrap_snapshot: 4,
-  inferred: 5,
+  redshift: 1,
+  change_stream: 2,
+  hourly_snapshot: 3,
+  reconciliation: 4,
+  bootstrap_snapshot: 5,
+  inferred: 6,
 }
 
 export function resolveHourlyConnectionStatus(
@@ -49,6 +50,14 @@ function filterObservableRows(
   if (!isToday || currentHour === undefined) return rows
   const maxHour = completedMaxHour(isToday, currentHour)
   return rows.filter((r) => r.hour_of_day <= maxHour)
+}
+
+function resolveWasConnected(hourRows: ConnectionHistoryRow[]): boolean {
+  const redshift = hourRows.filter((r) => r.source === 'redshift')
+  if (redshift.length > 0) {
+    return redshift.some((r) => r.connected)
+  }
+  return hourRows.some((r) => r.connected)
 }
 
 function pickRow(hourRows: ConnectionHistoryRow[]): ConnectionHistoryRow {
@@ -115,6 +124,13 @@ function inferConnectionGaps(
     } else if (prev.status === 'no' && next?.status === 'no') {
       setInferred(details, hour, false)
     } else if (
+      next !== undefined &&
+      prev.status !== next.status &&
+      (prev.status === 'yes' || prev.status === 'no') &&
+      (next.status === 'yes' || next.status === 'no')
+    ) {
+      setInferred(details, hour, false)
+    } else if (
       prev.status === 'yes' &&
       next === undefined &&
       isToday &&
@@ -153,7 +169,7 @@ export function buildHourlyConnectionDetailMap(
   const result = new Map<number, HourlyConnectionDetail>()
 
   for (const [hour, hourRows] of byHour) {
-    const wasConnected = hourRows.some((r) => r.connected)
+    const wasConnected = resolveWasConnected(hourRows)
     const pick = pickRow(hourRows)
     result.set(hour, {
       connected: wasConnected,

@@ -60,6 +60,7 @@ services:
   # ── Scheduler: pipeline cron ───────────────────────────────
   #  Runs the prediction pipeline 3 times per day:
   #    06:00, 12:00, 18:00 (Venezuela time = UTC-4)
+  #  Also syncs Redshift connection actuals daily at 09:00 VET (13:00 UTC).
   #  Uses the same image as backend — no extra deps.
   scheduler:
     build:
@@ -77,13 +78,17 @@ services:
     # Override CMD to run cron instead of uvicorn
     command: >
       sh -c "
-        last=''; last_live='';
+        last=''; last_live=''; last_redshift='';
         while true; do
           ts=\$$(date -u +%Y-%m-%dT%H:%M);
           h=\$$(date -u +%H); m=\$$(date -u +%M);
           if { [ \"\$$h\" = \"10\" ] || [ \"\$$h\" = \"16\" ] || [ \"\$$h\" = \"22\" ]; } && [ \"\$$m\" = \"00\" ] && [ \"\$$ts\" != \"\$$last\" ]; then
             cd /app && python -m application.run_pipeline >> /app/data/pipeline.log 2>&1;
             last=\$$ts;
+          fi;
+          if [ \"\$$h\" = \"13\" ] && [ \"\$$m\" = \"00\" ] && [ \"\$$ts\" != \"\$$last_redshift\" ]; then
+            cd /app && python -m application.sync_connections_redshift >> /app/data/connections-redshift.log 2>&1;
+            last_redshift=\$$ts;
           fi;
           if { [ \"\$$m\" = \"00\" ] || [ \"\$$m\" = \"15\" ] || [ \"\$$m\" = \"30\" ] || [ \"\$$m\" = \"45\" ]; } && [ \"\$$ts\" != \"\$$last_live\" ]; then
             cd /app && python -m application.adjust_predictions_live >> /app/data/live-adjust.log 2>&1;

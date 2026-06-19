@@ -9,7 +9,7 @@
 # ─────────────────────────────────────────────────────────────
 
 .PHONY: help build up down restart logs logs-backend logs-frontend logs-scheduler logs-climate-sync \
-        pipeline pipeline-force climate-sync climate-forecast shell-backend shell-frontend init-pg \
+        pipeline pipeline-force climate-sync climate-forecast connections-redshift shell-backend shell-frontend init-pg \
         backup-db clean-cache clean-pyc update status start dev prod dev-down
 
 # Default target
@@ -48,6 +48,7 @@ help:
 	@echo "    make pipeline-force    Run pipeline, skip cache"
 	@echo "    make climate-sync      Sync yesterday rain for all H3 hexagons"
 	@echo "    make climate-forecast  Sync 7-day rain forecast + rain-adjusted predictions"
+	@echo "    make connections-redshift  Sync last 72h driver connections from Redshift"
 	@echo "    make live-adjust       Recompute live connection-adjusted predictions (today)"
 	@echo ""
 	@echo "  Dev"
@@ -131,6 +132,10 @@ climate-sync:
 climate-forecast:
 	docker compose exec backend python -m application.sync_climate_forecast
 	@echo "Climate forecast sync complete."
+
+connections-redshift:
+	docker compose exec backend python -m application.sync_connections_redshift
+	@echo "Redshift connections sync complete."
 
 logs-climate-sync:
 	docker compose logs -f climate-sync

@@ -96,8 +96,10 @@ export function DashboardPage() {
     )
   }, [drivers, segmentFilters, selectedHour, search, connectedOnly, connectedAtSelectedHour])
 
+  const currentHour = getCaracasHour()
   const selectedHourData = summary?.hours.find(h => h.hour === selectedHour)
-  const selectedRainHour = climateSummary?.hours.find(h => h.hour === selectedHour)
+  const rainHour = date === today ? currentHour : selectedHour
+  const currentRainHour = climateSummary?.hours.find(h => h.hour === rainHour)
   const totalDrivers = drivers.length
   const activeCount = drivers.filter(d => d.activity_status === 'active').length
 
@@ -161,13 +163,15 @@ export function DashboardPage() {
           icon={<CloudRain className="w-4 h-4 text-muted-foreground" />}
           label="Prob. lluvia"
           value={
-            selectedRainHour?.avg_rain_probability != null
-              ? `${(selectedRainHour.avg_rain_probability * 100).toFixed(0)}%`
+            currentRainHour?.avg_rain_probability != null
+              ? `${(currentRainHour.avg_rain_probability * 100).toFixed(0)}%`
               : '—'
           }
           sub={
-            selectedRainHour?.max_rain_probability != null
-              ? `máx ${(selectedRainHour.max_rain_probability * 100).toFixed(0)}% · ${formatTargetHour(selectedHour)} · Caracas`
+            currentRainHour?.max_rain_probability != null
+              ? date === today
+                ? `máx ${(currentRainHour.max_rain_probability * 100).toFixed(0)}% · ahora (${formatTargetHour(rainHour)}) · Caracas`
+                : `máx ${(currentRainHour.max_rain_probability * 100).toFixed(0)}% · ${formatTargetHour(rainHour)} · Caracas`
               : date === today
                 ? 'Caracas · ejecuta make climate-forecast'
                 : 'Caracas · sin pronóstico'

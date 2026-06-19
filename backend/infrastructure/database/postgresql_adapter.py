@@ -430,11 +430,12 @@ async def get_hourly_connection_actuals(
                     source,
                     recorded_at,
                     CASE source
-                        WHEN 'change_stream' THEN 1
-                        WHEN 'hourly_snapshot' THEN 2
-                        WHEN 'reconciliation' THEN 3
-                        WHEN 'bootstrap_snapshot' THEN 4
-                        ELSE 5
+                        WHEN 'redshift' THEN 1
+                        WHEN 'change_stream' THEN 2
+                        WHEN 'hourly_snapshot' THEN 3
+                        WHEN 'reconciliation' THEN 4
+                        WHEN 'bootstrap_snapshot' THEN 5
+                        ELSE 6
                     END AS source_rank
                 FROM driver_connections
                 WHERE connection_date = $1
@@ -704,6 +705,35 @@ def upsert_rain_sensitivity_sync(
                     updated_at               = NOW()
                 WHERE provider_id = %(provider_id)s
             """, records, page_size=1000)
+            conn.commit()
+        return len(records)
+    finally:
+        conn.close()
+
+
+def upsert_driver_connections_redshift_sync(records: list[dict]) -> int:
+    """Upsert hourly connection actuals from Redshift (source=redshift)."""
+    if not records:
+        return 0
+
+    conn = psycopg2.connect(_sync_dsn())
+    try:
+        with conn.cursor() as cur:
+            psycopg2.extras.execute_batch(
+                cur,
+                """
+                INSERT INTO driver_connections
+                    (provider_id, connection_date, hour_of_day, connected, source)
+                VALUES (%(provider_id)s, %(connection_date)s, %(hour_of_day)s,
+                        %(connected)s, 'redshift')
+                ON CONFLICT (connection_date, provider_id, hour_of_day, source)
+                DO UPDATE SET
+                    connected   = EXCLUDED.connected,
+                    recorded_at = NOW()
+                """,
+                records,
+                page_size=2000,
+            )
             conn.commit()
         return len(records)
     finally:

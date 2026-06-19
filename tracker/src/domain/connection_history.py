@@ -9,11 +9,12 @@ from typing import Any, Literal
 ConnectionStatus = Literal["yes", "no", "no_data"]
 
 SOURCE_RANK = {
-    "change_stream": 1,
-    "hourly_snapshot": 2,
-    "reconciliation": 3,
-    "bootstrap_snapshot": 4,
-    "inferred": 5,
+    "redshift": 1,
+    "change_stream": 2,
+    "hourly_snapshot": 3,
+    "reconciliation": 4,
+    "bootstrap_snapshot": 5,
+    "inferred": 6,
 }
 
 
@@ -51,6 +52,13 @@ def _pick_row(hour_rows: list[dict[str, Any]]) -> dict[str, Any]:
     )[0]
 
 
+def _resolve_was_connected(hour_rows: list[dict[str, Any]]) -> bool:
+    redshift = [r for r in hour_rows if r.get("source") == "redshift"]
+    if redshift:
+        return any(r["connected"] for r in redshift)
+    return any(r["connected"] for r in hour_rows)
+
+
 def build_hourly_connection_detail_map(
     rows: list[dict[str, Any]],
 ) -> dict[int, dict[str, Any]]:
@@ -61,7 +69,7 @@ def build_hourly_connection_detail_map(
 
     result: dict[int, dict[str, Any]] = {}
     for hour, hour_rows in by_hour.items():
-        was_connected = any(r["connected"] for r in hour_rows)
+        was_connected = _resolve_was_connected(hour_rows)
         pick = _pick_row(hour_rows)
         result[hour] = {
             "connected": was_connected,
@@ -121,6 +129,13 @@ def infer_connection_gaps(
         if prev.get("status") == "yes" and nxt is not None and nxt.get("status") == "yes":
             _set_inferred(details, hour, connected=True)
         elif prev.get("status") == "no" and nxt is not None and nxt.get("status") == "no":
+            _set_inferred(details, hour, connected=False)
+        elif (
+            nxt is not None
+            and prev.get("status") in {"yes", "no"}
+            and nxt.get("status") in {"yes", "no"}
+            and prev.get("status") != nxt.get("status")
+        ):
             _set_inferred(details, hour, connected=False)
         elif (
             prev.get("status") == "yes"

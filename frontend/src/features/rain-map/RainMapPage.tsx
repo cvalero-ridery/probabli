@@ -41,27 +41,32 @@ function HourSelector({
   selectedHour,
   onSelectHour,
   forecastHours,
-  minHour = 0,
+  currentHour,
+  isToday,
 }: {
   selectedHour: number
   onSelectHour: (hour: number) => void
   forecastHours: Set<number>
-  minHour?: number
+  currentHour: number
+  isToday: boolean
 }) {
   return (
     <div className="flex gap-1 w-full overflow-x-auto pb-1">
       {Array.from({ length: 24 }, (_, h) => {
-        const isPastToday = h < minHour
-        const hasForecast = !isPastToday && (forecastHours.size === 0 || forecastHours.has(h))
+        const hasForecast = forecastHours.size === 0 || forecastHours.has(h)
+        const isPast = isToday && h < currentHour
+        const isCurrent = isToday && h === currentHour
         return (
         <Tooltip
           key={h}
           content={
-            isPastToday
-              ? `${formatHour12(h)} · hora pasada`
-              : hasForecast
-                ? formatHour12(h)
-                : `${formatHour12(h)} · sin pronóstico`
+            !hasForecast
+              ? `${formatHour12(h)} · sin pronóstico`
+              : isCurrent
+                ? `${formatHour12(h)} · hora actual`
+                : isPast
+                  ? `${formatHour12(h)} · hora pasada`
+                  : formatHour12(h)
           }
         >
           <button
@@ -73,7 +78,11 @@ function HourSelector({
               selectedHour === h
                 ? 'bg-primary text-primary-foreground'
                 : hasForecast
-                  ? 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground'
+                  ? cn(
+                      'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground',
+                      isCurrent && 'ring-1 ring-primary/60',
+                      isPast && 'opacity-75',
+                    )
                   : 'bg-muted/40 text-muted-foreground/40 cursor-not-allowed',
             )}
           >
@@ -123,7 +132,6 @@ export function RainMapPage() {
 
   const isToday = date === today
   const currentHour = getCaracasHour()
-  const minHour = isToday ? currentHour : 0
 
   useEffect(() => {
     if (availableDates.length && !availableDates.includes(date)) {
@@ -131,22 +139,13 @@ export function RainMapPage() {
     }
   }, [availableDates, date])
 
-  // On today, keep selection on current hour or later when data arrives.
-  useEffect(() => {
-    if (!isToday) return
-    if (selectedHour >= minHour) return
-    setSelectedHour(minHour)
-  }, [isToday, minHour, selectedHour])
-
   useEffect(() => {
     if (!summaryData?.hours.length) return
     if (forecastHours.has(selectedHour)) return
-    const candidates = summaryData.hours
-      .filter((h) => h.hour >= minHour)
-      .sort((a, b) => a.hour - b.hour)
-    const first = candidates[0]?.hour
+    const first = [...summaryData.hours]
+      .sort((a, b) => a.hour - b.hour)[0]?.hour
     if (first != null) setSelectedHour(first)
-  }, [summaryData, forecastHours, selectedHour, minHour])
+  }, [summaryData, forecastHours, selectedHour])
 
   const { data: hexData, isLoading } = useClimateHexagons(date, selectedHour)
 
@@ -215,7 +214,8 @@ export function RainMapPage() {
             selectedHour={selectedHour}
             onSelectHour={setSelectedHour}
             forecastHours={forecastHours}
-            minHour={minHour}
+            currentHour={currentHour}
+            isToday={isToday}
           />
           {!isLoading && polygons.length === 0 && (
             <p className="text-xs text-amber-600 dark:text-amber-400">
