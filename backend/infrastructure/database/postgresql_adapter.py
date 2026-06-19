@@ -12,6 +12,7 @@ from __future__ import annotations
 from infrastructure.config.timezone import CARACAS_TZ_NAME
 
 import datetime as dt
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -22,11 +23,49 @@ import psycopg2.extras
 
 from infrastructure.config.settings import get_settings
 
+logger = logging.getLogger(__name__)
+
 
 def _sync_dsn() -> str:
     """Return a psycopg2-compatible DSN (no +asyncpg scheme)."""
     url = get_settings().database_url
     return url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+def _apply_car_rental_gate(cur: psycopg2.extensions.cursor) -> int:
+    """Zero probability_live_adjusted for drivers without an assigned car (status=1).
+
+    Only runs when TRACKER_CAR_GATE_ENABLED is true and car_rentals_status exists
+    with at least one row (avoids zeroing the fleet before the tracker bootstraps).
+    """
+    if not get_settings().tracker_car_gate_enabled:
+        return 0
+
+    cur.execute(
+        "SELECT to_regclass('public.car_rentals_status') IS NOT NULL AS table_exists"
+    )
+    row = cur.fetchone()
+    if not row or not row[0]:
+        return 0
+
+    cur.execute("SELECT EXISTS (SELECT 1 FROM car_rentals_status LIMIT 1) AS has_rows")
+    exists_row = cur.fetchone()
+    if not exists_row or not exists_row[0]:
+        return 0
+
+    cur.execute(
+        """
+        UPDATE predictions_current
+        SET probability_live_adjusted = 0,
+            live_adjusted_at = NOW()
+        WHERE provider_id NOT IN (
+            SELECT DISTINCT driver_unique_id
+            FROM car_rentals_status
+            WHERE status = 1 AND driver_unique_id IS NOT NULL
+        )
+        """
+    )
+    return cur.rowcount
 
 
 def _as_date(value: str | dt.date) -> dt.date:
@@ -86,6 +125,7 @@ async def get_predictions(
             COALESCE(d.is_ecr, TRUE)          AS is_ecr,
             COALESCE(d.city, '')              AS city,
             d.rain_sensitivity,
+            COALESCE(car.has_car_assigned, FALSE) AS has_car_assigned,
             pc.forecast_date::TEXT            AS forecast_date,
             pc.hour_of_day,
             pc.probability_base,
@@ -101,6 +141,11 @@ async def get_predictions(
             pc.used_bucket
         FROM predictions_current pc
         LEFT JOIN dim_drivers d USING (provider_id)
+        LEFT JOIN (
+            SELECT driver_unique_id, BOOL_OR(status = 1) AS has_car_assigned
+            FROM car_rentals_status
+            GROUP BY driver_unique_id
+        ) car ON car.driver_unique_id = pc.provider_id
         WHERE {where}
         ORDER BY pc.provider_id, pc.hour_of_day
     """
@@ -191,6 +236,7 @@ async def get_drivers(
                 COALESCE(d.mongo_id, '')  AS mongo_id,
                 COALESCE(d.city, '')      AS city,
                 d.rain_sensitivity,
+                COALESCE(car.has_car_assigned, FALSE) AS has_car_assigned,
                 MAX(pc.activity_state)    AS activity_state,
                 MAX(pc.days_active_14d)   AS days_active_14d,
                 MAX(pc.driver_tenure_days) AS driver_tenure_days,
@@ -238,8 +284,13 @@ async def get_drivers(
                 END AS shift_block
             FROM predictions_current pc
             LEFT JOIN dim_drivers d USING (provider_id)
+            LEFT JOIN (
+                SELECT driver_unique_id, BOOL_OR(status = 1) AS has_car_assigned
+                FROM car_rentals_status
+                GROUP BY driver_unique_id
+            ) car ON car.driver_unique_id = pc.provider_id
             WHERE pc.forecast_date = $1
-            GROUP BY pc.provider_id, d.mongo_id, d.city, d.rain_sensitivity
+            GROUP BY pc.provider_id, d.mongo_id, d.city, d.rain_sensitivity, car.has_car_assigned
             ORDER BY pc.provider_id
         """, _as_date(forecast_date))
 
@@ -1051,6 +1102,9 @@ def recompute_live_adjusted_sync() -> int:
                 updates,
                 page_size=2000,
             )
+            gated = _apply_car_rental_gate(cur)
+            if gated:
+                logger.info("car_rental gate: zeroed %d prediction rows", gated)
             cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_fleet_summary")
             conn.commit()
 

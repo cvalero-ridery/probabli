@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, Clock, Activity, Radio, CloudRain, Zap } from 'lucide-react'
+import { ArrowLeft, User, Clock, Activity, Radio, CloudRain, Zap, Car } from 'lucide-react'
 import { useDriverPrediction } from '../../hooks/usePredictions'
 import { useClimateSummary } from '../../hooks/useClimate'
 import { useLiveDrivers } from '../../hooks/useLiveDrivers'
@@ -14,6 +14,7 @@ import { formatHour12, formatHour12Short } from '../../lib/formatHour'
 import { buildHourlyConnectionDetailMap } from '../../lib/connectionHistory'
 import { getCaracasDateString, getCaracasHour } from '../../lib/timezone'
 import { classifyRainSensitivity, isCaracasCity } from '../../lib/rainSensitivity'
+import { classifyCarAssignment } from '../../lib/carAssignment'
 import {
   getEffectiveHourPrediction,
   isLiveAdjusted,
@@ -94,6 +95,7 @@ export function DriverProfilePage() {
 
   const sc = STATUS_CONFIG[driver.activity_status] ?? STATUS_CONFIG.inactive
   const rainInfo = classifyRainSensitivity(driver.city, driver.rain_sensitivity)
+  const carInfo = classifyCarAssignment(driver.has_car_assigned)
   const maxProb = Math.max(...driver.hours.map(h => h.probability_connected), 0.01)
   const peakHour = driver.hours.reduce((best, h) => h.probability_connected > best.probability_connected ? h : best, driver.hours[0])
   const activeHours = driver.hours.filter(h => h.probability_connected > 0.3).length
@@ -125,6 +127,17 @@ export function DriverProfilePage() {
                 {rainInfo.label}
               </span>
             </Tooltip>
+            <Tooltip content={carInfo.description}>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+                  carInfo.badgeClass,
+                )}
+              >
+                <Car className="w-3 h-3" />
+                {carInfo.label}
+              </span>
+            </Tooltip>
             {isToday && (
               <LiveConnectionStatusBadge
                 driver={liveDriver}
@@ -140,7 +153,7 @@ export function DriverProfilePage() {
         <div className="text-right"><p className="text-xs text-muted-foreground">Fecha</p><p className="text-sm font-mono">{date}</p></div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <Card><CardContent className="p-4">
           <div className="flex items-center gap-2 mb-1"><Clock className="w-3.5 h-3.5 text-muted-foreground" /><p className="text-xs text-muted-foreground">Hora pico</p></div>
           <p className="text-2xl font-bold">{formatHour12(peakHour?.hour ?? 0)}</p>
@@ -185,6 +198,19 @@ export function DriverProfilePage() {
             <p className="text-xs font-mono text-muted-foreground mt-1">{rainInfo.deltaLabel}</p>
           )}
           <p className="text-[10px] text-muted-foreground mt-1.5 leading-snug">{rainInfo.description}</p>
+        </CardContent></Card>
+        <Card><CardContent className="p-4">
+          <div className="flex items-center gap-2 mb-1">
+            <Car className="w-3.5 h-3.5 text-muted-foreground" />
+            <p className="text-xs text-muted-foreground">Carro asignado</p>
+          </div>
+          <p className={cn('text-sm font-bold leading-tight', carInfo.titleClass)}>
+            {carInfo.label}
+          </p>
+          <p className="text-xs font-mono text-muted-foreground mt-1">
+            {carInfo.assigned ? 'Status 1 · puede trabajar' : 'Sin status 1 · predicción 0'}
+          </p>
+          <p className="text-[10px] text-muted-foreground mt-1.5 leading-snug">{carInfo.description}</p>
         </CardContent></Card>
       </div>
 

@@ -195,6 +195,43 @@ make live-adjust   # manual
 
 ---
 
+## Fase 6 — Puerta por carro asignado (`car_rentals`)
+
+Capa **post-pipeline** aplicada al final de cada corrida de live-adjust (cada 15 minutos). Usa la tabla `car_rentals_status`, sincronizada en tiempo real por el tracker desde MongoDB.
+
+### Regla de elegibilidad
+
+Un conductor puede tener predicción distinta de cero solo si existe al menos un documento en `car_rentals` con:
+- `driver.unique_id` = `provider_id` del conductor
+- `status = 1` (carro asignado y activo)
+
+Si el conductor no tiene carro asignado, perdió el carro (`status != 1`), o no aparece en `car_rentals`, su predicción efectiva se fuerza a **0**.
+
+### Alcance
+
+Afecta **toda la ventana de pronóstico** (hoy + 4 días): `probability_live_adjusted = 0` en todas las filas del conductor hasta que recupere un carro con `status = 1`.
+
+### Cadena de probabilidad efectiva (actualizada)
+
+```
+probability_connected → probability_rain_adjusted → probability_live_adjusted
+                                                      ↑ incluye ajuste live (Fase 5)
+                                                      ↑ y puerta por carro (Fase 6)
+```
+
+### Ejecución
+
+Misma corrida que Fase 5 — no requiere comando adicional:
+
+```bash
+make live-adjust   # manual
+# scheduler: automático cada :00, :15, :30, :45
+```
+
+Desactivar con `TRACKER_CAR_GATE_ENABLED=false` (tracker deja de vigilar `car_rentals` y el backend omite la puerta).
+
+---
+
 ## Clasificación de turno
 
 | Bloque | Horas |

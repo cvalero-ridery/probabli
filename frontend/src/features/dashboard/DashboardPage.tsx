@@ -27,6 +27,7 @@ import {
   LiveConnectionStatusBadge,
 } from '../../components/LiveConnectionStatusBadge'
 import { getCaracasDateString, getCaracasHour } from '../../lib/timezone'
+import { classifyCarAssignment } from '../../lib/carAssignment'
 import { HourlyConnectivityChart } from './HourlyConnectivityChart'
 
 const SHIFT_COLORS: Record<string, string> = {
@@ -277,6 +278,7 @@ export function DashboardPage() {
                     <th className="px-4 py-2.5 text-left font-medium">Ciudad</th>
                     <th className="px-4 py-2.5 text-left font-medium">ECR</th>
                     <th className="px-4 py-2.5 text-left font-medium">Estado</th>
+                    <th className="px-4 py-2.5 text-left font-medium">Carro</th>
                     <th className="px-4 py-2.5 text-left font-medium">Live</th>
                     <th className="px-4 py-2.5 text-left font-medium">Turno</th>
                     <th className="px-4 py-2.5 text-right font-medium">
@@ -289,6 +291,7 @@ export function DashboardPage() {
                   {filteredDrivers.slice(0, 250).map((d, i) => {
                     const sc = STATUS_CONFIG[d.activity_status] ?? STATUS_CONFIG.inactive
                     const prob = getHourProb(d, selectedHour)
+                    const carInfo = classifyCarAssignment(d.has_car_assigned)
                     return (
                       <tr key={d.provider_id}
                         className={cn('border-b border-border/50 cursor-pointer transition-colors hover:bg-accent/50', i % 2 !== 0 && 'bg-muted/20')}
@@ -302,6 +305,15 @@ export function DashboardPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-2.5"><Badge variant={sc.variant}>{sc.label}</Badge></td>
+                        <td className="px-4 py-2.5">
+                          <Badge
+                            variant={carInfo.assigned ? 'success' : 'destructive'}
+                            className="text-[10px]"
+                            title={carInfo.description}
+                          >
+                            {carInfo.assigned ? 'Asignado' : 'Sin carro'}
+                          </Badge>
+                        </td>
                         <td className="px-4 py-2.5">
                           <LiveConnectionStatusBadge
                             driver={getLiveDriverById(liveDrivers, d.provider_id)}

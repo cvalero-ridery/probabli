@@ -1,4 +1,4 @@
-import { Filter, RotateCcw, SlidersHorizontal, UserCheck, UserX } from 'lucide-react'
+import { Filter, RotateCcw, SlidersHorizontal, UserCheck, UserX, Radio, Car } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Select } from '../ui/select'
@@ -309,6 +309,58 @@ export function DriverFilterForm({
           ))}
         </div>
       </div>
+
+      {!isDashboard && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1.5">
+            <Car className="w-3 h-3" />
+            Carro asignado
+          </p>
+          <div className="rounded-lg border border-border bg-muted/20 p-3">
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={filters.requireCarAssigned}
+                onChange={e => onChange({ ...filters, requireCarAssigned: e.target.checked })}
+                className="rounded border-input"
+              />
+              Solo con carro asignado
+              <span className="text-[10px] text-muted-foreground">(status 1 en car_rentals)</span>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {!isDashboard && (
+        <div>
+          <p className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1.5">
+            <Radio className="w-3 h-3" />
+            Estado live (ahora)
+          </p>
+          <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={filters.excludeLiveConnected}
+                onChange={e => onChange({ ...filters, excludeLiveConnected: e.target.checked })}
+                className="rounded border-input"
+              />
+              Excluir conectados ahora
+              <span className="text-[10px] text-muted-foreground">(is_active = 1 · tracker)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={filters.excludeLiveDisconnected}
+                onChange={e => onChange({ ...filters, excludeLiveDisconnected: e.target.checked })}
+                className="rounded border-input"
+              />
+              Excluir desconectados ahora
+              <span className="text-[10px] text-muted-foreground">(offline o sin señal en tracker)</span>
+            </label>
+          </div>
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-medium text-muted-foreground mb-1.5">Avanzado</p>

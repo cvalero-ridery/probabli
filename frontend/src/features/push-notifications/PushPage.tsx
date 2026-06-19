@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Send, AlertTriangle, CheckCircle, Bell } from 'lucide-react'
 import { usePredictions } from '../../hooks/usePredictions'
+import { useLiveDrivers } from '../../hooks/useLiveDrivers'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -19,6 +20,13 @@ import {
   SHIFT_OPTIONS,
   STATUS_OPTIONS,
 } from './segmentation'
+import {
+  PUSH_TITLE_MAX_LEN,
+  PUSH_BODY_MAX_LEN,
+  isPushMessageValid,
+  pushBatchCount,
+  pushMessageErrors,
+} from '../../lib/pushLimits'
 
 const SHIFT_COLORS: Record<string, string> = {
   Morning: 'bg-amber-500/20 text-amber-400',
@@ -45,13 +53,22 @@ export function PushPage() {
   const [showConfirm, setShowConfirm] = useState(false)
 
   const { data, isLoading, isError } = usePredictions(filters.date, 0)
+  const { data: liveData } = useLiveDrivers()
   const allDrivers = data?.drivers ?? []
+
+  const liveByProviderId = useMemo(() => {
+    const map = new Map<number, NonNullable<typeof liveData>['drivers'][number]>()
+    for (const d of liveData?.drivers ?? []) {
+      map.set(d.provider_id, d)
+    }
+    return map
+  }, [liveData?.drivers])
 
   const cityOptions = useMemo(() => getUniqueCities(allDrivers), [allDrivers])
 
   const targetDrivers = useMemo(
-    () => segmentDrivers(allDrivers, filters),
-    [allDrivers, filters],
+    () => segmentDrivers(allDrivers, filters, liveByProviderId),
+    [allDrivers, filters, liveByProviderId],
   )
 
   const sendableDrivers = useMemo(
@@ -60,9 +77,12 @@ export function PushPage() {
   )
 
   const externalIds = sendableDrivers.map(d => d.mongo_id)
-  const canSend = sendableDrivers.length > 0 && title.trim() && body.trim() && !sending
   const filterLabels = activeFilterLabels(filters)
   const sendableCount = countSendable(targetDrivers)
+  const messageErrors = pushMessageErrors(title, body)
+  const messageValid = isPushMessageValid(title, body)
+  const batchCount = pushBatchCount(sendableCount)
+  const canSend = sendableCount > 0 && messageValid && !sending
 
   const handleSend = async () => {
     setSending(true)
@@ -127,19 +147,60 @@ export function PushPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div>
-            <label className="text-xs text-muted-foreground mb-1.5 block">Título</label>
-            <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="¡Te extrañamos! Conéctate hoy" />
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs text-muted-foreground">Título</label>
+              <span
+                className={cn(
+                  'text-[10px] font-mono tabular-nums',
+                  title.trim().length > PUSH_TITLE_MAX_LEN
+                    ? 'text-destructive'
+                    : 'text-muted-foreground',
+                )}
+              >
+                {title.trim().length}/{PUSH_TITLE_MAX_LEN}
+              </span>
+            </div>
+            <Input
+              value={title}
+              onChange={e => setTitle(e.target.value.slice(0, PUSH_TITLE_MAX_LEN))}
+              maxLength={PUSH_TITLE_MAX_LEN}
+              placeholder="¡Te extrañamos! Conéctate hoy"
+            />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1.5 block">Cuerpo</label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs text-muted-foreground">Cuerpo</label>
+              <span
+                className={cn(
+                  'text-[10px] font-mono tabular-nums',
+                  body.trim().length > PUSH_BODY_MAX_LEN
+                    ? 'text-destructive'
+                    : 'text-muted-foreground',
+                )}
+              >
+                {body.trim().length}/{PUSH_BODY_MAX_LEN}
+              </span>
+            </div>
             <textarea
               value={body}
-              onChange={e => setBody(e.target.value)}
+              onChange={e => setBody(e.target.value.slice(0, PUSH_BODY_MAX_LEN))}
+              maxLength={PUSH_BODY_MAX_LEN}
               placeholder="Sabemos que hoy tienes baja probabilidad de conectarte. ¿Te animas a activarte en este horario?"
               rows={3}
               className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-none"
             />
           </div>
+          {messageErrors.length > 0 && (title || body) && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-0.5">
+              {messageErrors.map(err => (
+                <p key={err}>{err}</p>
+              ))}
+            </div>
+          )}
+          <p className="text-[10px] text-muted-foreground">
+            Braze permite hasta {PUSH_TITLE_MAX_LEN} caracteres en el título y {PUSH_BODY_MAX_LEN} en el cuerpo.
+            Los envíos se dividen en lotes de 50 destinatarios.
+          </p>
           {(title || body) && (
             <div className="border border-border rounded-lg p-3 bg-muted/30">
               <p className="text-xs text-muted-foreground mb-2">Vista previa</p>
@@ -229,6 +290,9 @@ export function PushPage() {
           <>
             <Send className="w-4 h-4" />
             Enviar a {sendableCount} conductores
+            {batchCount > 1 && (
+              <span className="text-xs opacity-80">({batchCount} lotes)</span>
+            )}
           </>
         )}
       </Button>
@@ -256,7 +320,10 @@ export function PushPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Destinatarios</span>
-                  <span className="font-medium">{sendableCount} ({targetDrivers.length} segmentados)</span>
+                  <span className="font-medium">
+                    {sendableCount} ({targetDrivers.length} segmentados
+                    {batchCount > 1 ? ` · ${batchCount} lotes` : ''})
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Ventana</span>

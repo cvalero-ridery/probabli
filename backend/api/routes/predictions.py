@@ -100,6 +100,7 @@ async def get_predictions(
                 is_ecr=bool(meta.get("is_ecr", True)),
                 city=str(meta.get("city") or ""),
                 rain_sensitivity=float(rain_sens) if rain_sens is not None else None,
+                has_car_assigned=bool(meta.get("has_car_assigned")),
                 activity_status=str(meta.get("activity_state") or "active"),
                 shift_block=compute_shift_block(hours_rows),
                 hours=hour_list,

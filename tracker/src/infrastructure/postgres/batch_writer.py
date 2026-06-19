@@ -10,6 +10,7 @@ All use psycopg2 (sync) because the tracker is a standalone process,
 not a FastAPI app. execute_batch() for high-throughput inserts.
 """
 
+import json
 import logging
 from datetime import date, timezone
 
@@ -28,11 +29,16 @@ logger = logging.getLogger(__name__)
 STATE_FIELDS = {"is_active", "is_approved", "is_available"}
 
 
+def _is_trip_dumps(obj) -> str:
+    """JSON-encode is_trip, coercing non-serializable values (e.g. ObjectId) to str."""
+    return json.dumps(obj, default=str)
+
+
 def _is_trip_param(value):
     normalized = normalize_is_trip(value)
     if normalized is None:
         return None
-    return psycopg2.extras.Json(normalized)
+    return psycopg2.extras.Json(normalized, dumps=_is_trip_dumps)
 
 
 class PostgreSQLBatchWriter:
@@ -470,5 +476,82 @@ class PostgreSQLBatchWriter:
                 """, records)
                 conn.commit()
             logger.debug("insert_state_changes: %d rows for provider %s", len(records), event.provider_id)
+        finally:
+            conn.close()
+
+    # ── car_rentals_status ────────────────────────────────────
+
+    def upsert_car_rental(
+        self,
+        rental_id: str,
+        driver_unique_id: int | None,
+        status: int | None,
+        cluster_time,
+    ) -> None:
+        """UPSERT one car_rentals document into car_rentals_status."""
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO car_rentals_status
+                        (rental_id, driver_unique_id, status, cluster_time, updated_at)
+                    VALUES
+                        (%s, %s, %s, %s, NOW())
+                    ON CONFLICT (rental_id) DO UPDATE SET
+                        driver_unique_id = EXCLUDED.driver_unique_id,
+                        status           = EXCLUDED.status,
+                        cluster_time     = EXCLUDED.cluster_time,
+                        updated_at       = NOW()
+                    """,
+                    (rental_id, driver_unique_id, status, cluster_time),
+                )
+                conn.commit()
+        finally:
+            conn.close()
+
+    def upsert_car_rentals_snapshot(self, records: list[dict]) -> int:
+        """Batch UPSERT car_rentals bootstrap snapshot."""
+        if not records:
+            return 0
+
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                psycopg2.extras.execute_batch(
+                    cur,
+                    """
+                    INSERT INTO car_rentals_status
+                        (rental_id, driver_unique_id, status, cluster_time, updated_at)
+                    VALUES
+                        (%(rental_id)s, %(driver_unique_id)s, %(status)s,
+                         %(cluster_time)s, NOW())
+                    ON CONFLICT (rental_id) DO UPDATE SET
+                        driver_unique_id = EXCLUDED.driver_unique_id,
+                        status           = EXCLUDED.status,
+                        cluster_time     = COALESCE(
+                            EXCLUDED.cluster_time, car_rentals_status.cluster_time
+                        ),
+                        updated_at       = NOW()
+                    """,
+                    records,
+                    page_size=500,
+                )
+                conn.commit()
+            logger.info("upsert_car_rentals_snapshot: %d rows", len(records))
+            return len(records)
+        finally:
+            conn.close()
+
+    def delete_car_rental(self, rental_id: str) -> None:
+        """Remove a car_rentals document from car_rentals_status."""
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM car_rentals_status WHERE rental_id = %s",
+                    (rental_id,),
+                )
+                conn.commit()
         finally:
             conn.close()

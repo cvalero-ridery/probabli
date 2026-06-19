@@ -156,9 +156,12 @@ services:
       DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:-postgresql://prob_connect:${POSTGRES_PASSWORD}@postgres:5432/prob_connect}
       MONGODB_DATABASE: ${MONGODB_DATABASE:-ridery}
       MONGODB_COLLECTION: ${MONGODB_COLLECTION:-providers}
+      MONGODB_CAR_RENTALS_COLLECTION: ${MONGODB_CAR_RENTALS_COLLECTION:-car_rentals}
       TRACKER_LOCATION_FLUSH_SECONDS: ${TRACKER_LOCATION_FLUSH_SECONDS:-30}
       TRACKER_CONNECTION_FLUSH_SECONDS: ${TRACKER_CONNECTION_FLUSH_SECONDS:-300}
       TRACKER_RESUME_TOKEN_FILE: /app/data/.resume_token_tracker.json
+      CAR_RENTAL_RESUME_TOKEN_FILE: /app/data/.resume_token_car_rentals.json
+      TRACKER_CAR_GATE_ENABLED: ${TRACKER_CAR_GATE_ENABLED:-true}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       - ./tracker/data:/app/data

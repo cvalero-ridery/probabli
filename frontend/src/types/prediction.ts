@@ -12,6 +12,7 @@ export interface DriverPrediction {
   is_ecr?: boolean
   city?: string
   rain_sensitivity?: number | null
+  has_car_assigned?: boolean
   activity_status: 'active' | 'drifting' | 'inactive'
   shift_block: 'Dawn' | 'Morning' | 'Midday' | 'Afternoon' | 'Night' | 'Undetermined'
   hours: HourPrediction[]
@@ -41,6 +42,7 @@ export interface DriverListItem {
   mongo_id: string
   city?: string
   rain_sensitivity?: number | null
+  has_car_assigned?: boolean
   activity_status: 'active' | 'drifting' | 'inactive'
   shift_block: string
 }

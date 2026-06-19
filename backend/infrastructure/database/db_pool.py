@@ -14,10 +14,23 @@ Usage in FastAPI:
 """
 from __future__ import annotations
 
+import json
+
 import asyncpg
 from infrastructure.config.settings import get_settings
 
 _pool: asyncpg.Pool | None = None
+
+
+async def _init_connection(conn: asyncpg.Connection) -> None:
+    """Decode JSON/JSONB columns into Python objects instead of raw strings."""
+    for typename in ("json", "jsonb"):
+        await conn.set_type_codec(
+            typename,
+            encoder=json.dumps,
+            decoder=json.loads,
+            schema="pg_catalog",
+        )
 
 
 async def create_pool() -> asyncpg.Pool:
@@ -34,6 +47,7 @@ async def create_pool() -> asyncpg.Pool:
         max_size=20,
         command_timeout=60,
         max_inactive_connection_lifetime=300,
+        init=_init_connection,
     )
 
     async with _pool.acquire() as conn:

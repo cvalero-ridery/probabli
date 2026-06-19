@@ -3,7 +3,10 @@
 ALTER TABLE driver_location_current
     ADD COLUMN IF NOT EXISTS is_trip JSONB NOT NULL DEFAULT '[]'::jsonb;
 
-CREATE OR REPLACE VIEW v_live_drivers AS
+-- CREATE OR REPLACE cannot insert a column in the middle of the column list,
+-- so the view is dropped and recreated to add is_trip.
+DROP VIEW IF EXISTS v_live_drivers;
+CREATE VIEW v_live_drivers AS
 SELECT
     dlc.provider_id,
     dlc.mongo_id,

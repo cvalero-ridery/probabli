@@ -35,6 +35,7 @@ async def list_drivers(
                 mongo_id=str(r.get("mongo_id") or ""),
                 city=str(r.get("city") or ""),
                 rain_sensitivity=float(rain_sens) if rain_sens is not None else None,
+                has_car_assigned=bool(r.get("has_car_assigned")),
                 activity_status=str(r.get("activity_state") or "active"),
                 shift_block=str(r.get("shift_block") or "Undetermined"),
             )

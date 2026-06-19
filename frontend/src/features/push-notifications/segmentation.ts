@@ -1,5 +1,7 @@
 import type { DriverPrediction } from '../../types/prediction'
+import type { LiveDriverLocation } from '../../services/api'
 import { getEffectiveHourProb } from '../../lib/effectiveProbability'
+import { isDriverConnectedNow } from '../../lib/driverConnectionStatus'
 import { formatHour12 } from '../../lib/formatHour'
 
 export type ShiftBlock = DriverPrediction['shift_block']
@@ -30,6 +32,9 @@ export interface SegmentFilters {
   minActiveHours: number
   minActiveHourProb: number
   studyFilter: StudyFilter
+  excludeLiveConnected: boolean
+  excludeLiveDisconnected: boolean
+  requireCarAssigned: boolean
 }
 
 export function normalizeCity(city: string | undefined | null): string {
@@ -106,6 +111,9 @@ export function defaultSegmentFilters(date: string, hour: number): SegmentFilter
     minActiveHours: 0,
     minActiveHourProb: 0.3,
     studyFilter: 'all',
+    excludeLiveConnected: false,
+    excludeLiveDisconnected: false,
+    requireCarAssigned: false,
   }
 }
 
@@ -124,9 +132,16 @@ export function countHoursAbove(driver: DriverPrediction, threshold: number): nu
   return driver.hours.filter(h => h.probability_connected >= threshold).length
 }
 
-export function segmentDrivers(drivers: DriverPrediction[], filters: SegmentFilters): DriverPrediction[] {
+export function segmentDrivers(
+  drivers: DriverPrediction[],
+  filters: SegmentFilters,
+  liveByProviderId?: Map<number, LiveDriverLocation>,
+): DriverPrediction[] {
   const minProb = Math.min(filters.minProb, filters.maxProb)
   const maxProb = Math.max(filters.minProb, filters.maxProb)
+  const applyLiveFilter = Boolean(
+    liveByProviderId && (filters.excludeLiveConnected || filters.excludeLiveDisconnected),
+  )
 
   return drivers.filter(driver => {
     const prob = getHourProb(driver, filters.targetHour)
@@ -145,6 +160,14 @@ export function segmentDrivers(drivers: DriverPrediction[], filters: SegmentFilt
     }
     if (filters.studyFilter === 'in_study' && !(driver.is_ecr ?? true)) return false
     if (filters.studyFilter === 'out_study' && (driver.is_ecr ?? true)) return false
+    if (filters.requireCarAssigned && !driver.has_car_assigned) return false
+
+    if (applyLiveFilter) {
+      const live = liveByProviderId!.get(driver.provider_id)
+      const connectedNow = isDriverConnectedNow(live)
+      if (filters.excludeLiveConnected && connectedNow) return false
+      if (filters.excludeLiveDisconnected && !connectedNow) return false
+    }
 
     return true
   })
@@ -207,6 +230,9 @@ export function activeFilterLabels(filters: SegmentFilters): string[] {
     const label = STUDY_FILTER_OPTIONS.find(o => o.value === filters.studyFilter)?.label
     if (label) labels.push(label)
   }
+  if (filters.excludeLiveConnected) labels.push('Excl. conectados ahora')
+  if (filters.excludeLiveDisconnected) labels.push('Excl. desconectados ahora')
+  if (filters.requireCarAssigned) labels.push('Solo con carro asignado')
 
   return labels
 }
@@ -244,6 +270,9 @@ export function defaultDashboardFilters(hour: number): SegmentFilters {
     minActiveHours: 0,
     minActiveHourProb: 0.3,
     studyFilter: 'all',
+    excludeLiveConnected: false,
+    excludeLiveDisconnected: false,
+    requireCarAssigned: false,
   }
 }
 
@@ -265,6 +294,9 @@ export function countActiveSegmentFilters(filters: SegmentFilters, hour: number)
   if (filters.peakHourMatch) n += 1
   if (filters.minActiveHours > 0) n += 1
   if (filters.studyFilter !== d.studyFilter) n += 1
+  if (filters.excludeLiveConnected) n += 1
+  if (filters.excludeLiveDisconnected) n += 1
+  if (filters.requireCarAssigned) n += 1
   return n
 }
 

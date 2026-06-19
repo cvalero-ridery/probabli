@@ -5,7 +5,7 @@ prediction.py — Pydantic response schemas for the prediction API endpoints.
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class HourPrediction(BaseModel):
@@ -24,6 +24,7 @@ class DriverPrediction(BaseModel):
     is_ecr: bool = True
     city: str = ""
     rain_sensitivity: Optional[float] = None
+    has_car_assigned: bool = False
     activity_status: str   # active | drifting | inactive
     shift_block: str       # Dawn | Morning | Midday | Afternoon | Night | Undetermined
     hours: list[HourPrediction]
@@ -64,17 +65,28 @@ class DriverListItem(BaseModel):
     mongo_id: str
     city: str = ""
     rain_sensitivity: Optional[float] = None
+    has_car_assigned: bool = False
     activity_status: str
     shift_block: str
 
 
 class PushRequest(BaseModel):
     """Request body for the push notification proxy endpoint."""
-    external_user_ids: list[str]
-    title: str
-    body: str
+    external_user_ids: list[str] = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=50)
+    body: str = Field(..., min_length=1, max_length=240)
     target_date: str | None = None
     target_hour: int | None = None
+
+    @field_validator("title", "body", mode="before")
+    @classmethod
+    def strip_non_empty(cls, value: str) -> str:
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("must not be empty")
+        return stripped
 
 
 class PushResponse(BaseModel):

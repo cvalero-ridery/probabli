@@ -73,6 +73,10 @@ export const DRIVER_CONNECTION_STATUS = {
   },
 } as const
 
+export function isDriverConnectedNow(driver: DriverStateFields | undefined): boolean {
+  return driver?.is_active === 1
+}
+
 export function getDriverConnectionStatus(
   driver: DriverStateFields,
 ): DriverConnectionStatus {

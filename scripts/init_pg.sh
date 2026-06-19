@@ -86,4 +86,13 @@ if [[ -f backend/db/010_redshift_connections.sql ]]; then
     < backend/db/010_redshift_connections.sql
 fi
 
+if [[ -f backend/db/011_car_rentals_status.sql ]]; then
+  echo "[init_pg] Applying 011_car_rentals_status.sql..."
+  docker compose exec -T postgres psql \
+    -v ON_ERROR_STOP=1 \
+    -U "$PG_USER" \
+    -d "$PG_DB" \
+    < backend/db/011_car_rentals_status.sql
+fi
+
 echo "[init_pg] PostgreSQL schema up to date."

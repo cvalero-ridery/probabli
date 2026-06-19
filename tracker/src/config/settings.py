@@ -24,6 +24,9 @@ class Settings:
     MONGODB_URI: str = os.getenv("MONGODB_URI", "")
     MONGODB_DATABASE: str = os.getenv("MONGODB_DATABASE", "ridery")
     MONGODB_COLLECTION: str = os.getenv("MONGODB_COLLECTION", "providers")
+    MONGODB_CAR_RENTALS_COLLECTION: str = os.getenv(
+        "MONGODB_CAR_RENTALS_COLLECTION", "car_rentals"
+    )
 
     # ── PostgreSQL ───────────────────────────────────────────
     # Sync DSN for psycopg2 (tracker uses sync writes)
@@ -48,6 +51,12 @@ class Settings:
     RESUME_TOKEN_FILE: str = os.getenv(
         "TRACKER_RESUME_TOKEN_FILE", "/app/data/.resume_token_tracker.json"
     )
+    CAR_RENTAL_RESUME_TOKEN_FILE: str = os.getenv(
+        "CAR_RENTAL_RESUME_TOKEN_FILE", "/app/data/.resume_token_car_rentals.json"
+    )
+    TRACKER_CAR_GATE_ENABLED: bool = os.getenv(
+        "TRACKER_CAR_GATE_ENABLED", "true"
+    ).lower() in ("1", "true", "yes")
 
     # ── Logging ──────────────────────────────────────────────
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")

@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # ── Real-time webhook (future) ───────────────────────────────
     realtime_webhook_secret: str = ""
 
+    # ── Car rental gate (tracker car_rentals watcher) ────────────
+    tracker_car_gate_enabled: bool = True
+
     # ── API server ───────────────────────────────────────────────
     api_host: str = "0.0.0.0"
     api_port: int = 8000
